@@ -1,0 +1,66 @@
+#!/bin/bash
+# iCloud File Provider stamps FinderInfo onto files under Documents.
+# codesign rejects that metadata. Sign a clean copy outside Documents, then copy it back.
+args=("$@")
+skip_next=0
+target_index=-1
+for i in "${!args[@]}"; do
+  if [[ $skip_next -eq 1 ]]; then
+    skip_next=0
+    continue
+  fi
+  arg="${args[$i]}"
+  case "$arg" in
+    --sign|-s|--entitlements|--identifier|-i|--requirements|-r|--preserve-metadata)
+      skip_next=1
+      ;;
+    -*)
+      ;;
+    *)
+      target_index=$i
+      ;;
+  esac
+done
+
+if [[ $target_index -ge 0 ]]; then
+  target="${args[$target_index]}"
+  if [[ -e "$target" ]]; then
+    abs="$(cd "$(dirname "$target")" && pwd)/$(basename "$target")"
+    if [[ "$abs" == /Users/dnv/Documents/* ]]; then
+      if [[ "$abs" == *.framework/* ]]; then
+        src_bundle="$(dirname "$abs")"
+        inner="$(basename "$abs")"
+      elif [[ "$abs" == *.framework || "$abs" == *.app || "$abs" == *.appex ]]; then
+        src_bundle="$abs"
+        inner=""
+      else
+        src_bundle=""
+        inner=""
+      fi
+      if [[ -n "$src_bundle" ]]; then
+        name="$(basename "$src_bundle")"
+        tmp="$(mktemp -d /tmp/codesign.XXXXXX)"
+        ditto --noext --norsrc "$src_bundle" "$tmp/$name"
+        if [[ -n "$inner" ]]; then
+          sign_path="$tmp/$name/$inner"
+        else
+          sign_path="$tmp/$name"
+        fi
+        flags=()
+        for i in "${!args[@]}"; do
+          if [[ $i -ne $target_index ]]; then
+            flags+=("${args[$i]}")
+          fi
+        done
+        /usr/bin/codesign "${flags[@]}" "$sign_path"
+        status=$?
+        if [[ $status -eq 0 ]]; then
+          ditto --noext --norsrc "$tmp/$name" "$src_bundle"
+        fi
+        rm -rf "$tmp"
+        exit $status
+      fi
+    fi
+  fi
+fi
+exec /usr/bin/codesign "$@"

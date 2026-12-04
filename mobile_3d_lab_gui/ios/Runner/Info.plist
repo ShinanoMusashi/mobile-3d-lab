@@ -28,6 +28,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>The camera lets ARKit track device orientation from the gyroscope.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>Motion sensors show acceleration, rotation rate, and related movement.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
