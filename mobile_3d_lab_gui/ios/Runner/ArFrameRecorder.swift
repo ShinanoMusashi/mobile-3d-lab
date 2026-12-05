@@ -24,6 +24,31 @@ enum ArFrameRecorderError: LocalizedError {
     }
 }
 
+private struct RecordedFrame: Encodable {
+    let timestamp: Double
+    let videoTime: Double
+    let imageWidth: Int
+    let imageHeight: Int
+    let intrinsics: [[Float]]
+    let cameraToWorld: [[Float]]
+    let trackingState: String
+    let trackingReason: String?
+}
+
+private struct RecordingMetadata: Encodable {
+    let schemaVersion = 1
+    let coordinateSystem = "arkit-world-y-up-meters"
+    let imageCoordinates = "captured-image-pixels"
+    let matrixLayout = "row-major"
+    let videoTrackTransform: [Double]
+    let frames: [RecordedFrame]
+}
+
+struct RecordingPaths {
+    let videoPath: String
+    let metadataPath: String
+}
+
 /// Copies each ARKit camera buffer into an H.264 file. The Flutter overlay is not in the video.
 final class ArFrameRecorder: NSObject {
     private var displayLink: CADisplayLink?
@@ -35,7 +60,10 @@ final class ArFrameRecorder: NSObject {
     private var startTimestamp: TimeInterval?
     private var lastTimestamp: TimeInterval?
     private var frameCount = 0
+    private var lastPresentationTime: CMTime?
     private var failed: String?
+    private var frames: [RecordedFrame] = []
+    private var trackTransform: CGAffineTransform = .identity
 
     func start() throws {
         guard displayLink == nil, writer == nil else {
@@ -47,14 +75,16 @@ final class ArFrameRecorder: NSObject {
         sceneView = view
         failed = nil
         frameCount = 0
+        frames.removeAll()
         lastTimestamp = nil
+        lastPresentationTime = nil
         startTimestamp = nil
         let link = CADisplayLink(target: self, selector: #selector(tick))
         link.add(to: .main, forMode: .common)
         displayLink = link
     }
 
-    func stop(completion: @escaping (Result<String, Error>) -> Void) {
+    func stop(completion: @escaping (Result<RecordingPaths, Error>) -> Void) {
         displayLink?.invalidate()
         displayLink = nil
         if let failed {
@@ -74,7 +104,28 @@ final class ArFrameRecorder: NSObject {
         writer.finishWriting {
             DispatchQueue.main.async {
                 if writer.status == .completed {
-                    completion(.success(outputURL.path))
+                    do {
+                        let metadataURL = outputURL.deletingPathExtension().appendingPathExtension("frames.json")
+                        let transform = self.trackTransform
+                        let metadata = RecordingMetadata(
+                            videoTrackTransform: [
+                                Double(transform.a), Double(transform.b), Double(transform.c),
+                                Double(transform.d), Double(transform.tx), Double(transform.ty),
+                            ],
+                            frames: self.frames
+                        )
+                        let data = try JSONEncoder().encode(metadata)
+                        try data.write(to: metadataURL, options: .atomic)
+                        completion(.success(RecordingPaths(
+                            videoPath: outputURL.path,
+                            metadataPath: metadataURL.path
+                        )))
+                    } catch {
+                        try? FileManager.default.removeItem(at: outputURL)
+                        completion(.failure(ArFrameRecorderError.writerFailed(
+                            "Could not save frame metadata: \(error.localizedDescription)"
+                        )))
+                    }
                 } else {
                     try? FileManager.default.removeItem(at: outputURL)
                     let message = writer.error?.localizedDescription ?? "Could not finish the video."
@@ -87,7 +138,7 @@ final class ArFrameRecorder: NSObject {
 
     @objc private func tick() {
         guard let sceneView, let frame = sceneView.session.currentFrame else { return }
-        if lastTimestamp == frame.timestamp { return }
+        if let lastTimestamp, frame.timestamp <= lastTimestamp { return }
         lastTimestamp = frame.timestamp
         // ARKit reuses this buffer on the next frame, so the writer needs its own copy.
         guard let buffer = copyPixelBuffer(frame.capturedImage) else { return }
@@ -106,8 +157,11 @@ final class ArFrameRecorder: NSObject {
         let seconds = frame.timestamp - startTimestamp
         guard seconds >= 0 else { return }
         let time = CMTime(seconds: seconds, preferredTimescale: 600)
+        if let lastPresentationTime, CMTimeCompare(time, lastPresentationTime) <= 0 { return }
         if adaptor.append(buffer, withPresentationTime: time) {
+            lastPresentationTime = time
             frameCount += 1
+            frames.append(record(frame, videoTime: CMTimeGetSeconds(time)))
         }
     }
 
@@ -127,7 +181,8 @@ final class ArFrameRecorder: NSObject {
         ]
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.expectsMediaDataInRealTime = true
-        input.transform = videoTransform()
+        trackTransform = videoTransform()
+        input.transform = trackTransform
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(
             assetWriterInput: input,
             sourcePixelBufferAttributes: [
@@ -149,6 +204,50 @@ final class ArFrameRecorder: NSObject {
         self.input = input
         self.adaptor = adaptor
         outputURL = url
+    }
+
+    /// Intrinsics describe the unrotated captured-image pixels. Matrices are stored by row.
+    private func record(_ frame: ARFrame, videoTime: Double) -> RecordedFrame {
+        let camera = frame.camera
+        let intrinsics = camera.intrinsics
+        let transform = camera.transform
+        let trackingState: String
+        let trackingReason: String?
+        switch camera.trackingState {
+        case .normal:
+            trackingState = "normal"
+            trackingReason = nil
+        case .notAvailable:
+            trackingState = "notAvailable"
+            trackingReason = nil
+        case .limited(let reason):
+            trackingState = "limited"
+            switch reason {
+            case .initializing: trackingReason = "initializing"
+            case .excessiveMotion: trackingReason = "excessiveMotion"
+            case .insufficientFeatures: trackingReason = "insufficientFeatures"
+            case .relocalizing: trackingReason = "relocalizing"
+            @unknown default: trackingReason = "unknown"
+            }
+        @unknown default:
+            trackingState = "unknown"
+            trackingReason = nil
+        }
+        return RecordedFrame(
+            timestamp: frame.timestamp,
+            videoTime: videoTime,
+            imageWidth: CVPixelBufferGetWidth(frame.capturedImage),
+            imageHeight: CVPixelBufferGetHeight(frame.capturedImage),
+            intrinsics: (0..<3).map { row in
+                [intrinsics.columns.0[row], intrinsics.columns.1[row], intrinsics.columns.2[row]]
+            },
+            cameraToWorld: (0..<4).map { row in
+                [transform.columns.0[row], transform.columns.1[row],
+                 transform.columns.2[row], transform.columns.3[row]]
+            },
+            trackingState: trackingState,
+            trackingReason: trackingReason
+        )
     }
 
     /// Back-camera buffers are landscape. Rotate the track so portrait playback is upright.
@@ -284,7 +383,10 @@ final class ArFrameRecorder: NSObject {
         outputURL = nil
         startTimestamp = nil
         lastTimestamp = nil
+        lastPresentationTime = nil
         frameCount = 0
+        frames.removeAll()
+        trackTransform = .identity
         failed = nil
     }
 }

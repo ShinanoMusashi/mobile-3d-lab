@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:arkit_plugin/arkit_plugin.dart';
-import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -68,6 +67,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Timer? _sampleTimer;
   final List<MotionSample> _samples = [];
   String? _pendingVideo;
+  String? _pendingMetadata;
   MotionClip? _pendingClip;
   String? _statusMessage;
   String? _scanId;
@@ -303,6 +303,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _statusMessage = null;
       _scanId = null;
       _pendingVideo = null;
+      _pendingMetadata = null;
       _pendingClip = null;
       _uploadProgress = null;
     });
@@ -322,8 +323,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final samples = List<MotionSample>.of(_samples);
     setState(() => _phase = .saving);
     try {
-      final path = await _recorder.stop();
-      _pendingVideo = path;
+      final recording = await _recorder.stop();
+      _pendingVideo = recording.videoPath;
+      _pendingMetadata = recording.metadataPath;
       _pendingClip = MotionClip(
         startedAt: started.toUtc(),
         endedAt: DateTime.now().toUtc(),
@@ -362,6 +364,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final created = await _api.uploadScan(
         videoPath: video,
         motion: clip,
+        metadataPath: _pendingMetadata,
         onProgress: (sent, total) {
           if (!mounted || total <= 0) return;
           setState(() => _uploadProgress = sent / total);
@@ -370,15 +373,22 @@ class _HomeScreenState extends State<HomeScreen> {
       try {
         await File(video).delete();
       } catch (_) {}
+      final metadata = _pendingMetadata;
+      if (metadata != null) {
+        try {
+          await File(metadata).delete();
+        } catch (_) {}
+      }
       if (!mounted) return;
       setState(() {
         _phase = .uploaded;
         _scanId = created.id;
         _pendingVideo = null;
+        _pendingMetadata = null;
         _pendingClip = null;
         _statusMessage = 'Uploaded';
       });
-    } on DioException {
+    } catch (_) {
       if (!mounted) return;
       setState(() {
         _phase = .failed;
@@ -389,8 +399,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _discardRecording() async {
     try {
-      final path = await _recorder.stop();
-      await File(path).delete();
+      final recording = await _recorder.stop();
+      try {
+        await File(recording.videoPath).delete();
+      } catch (_) {}
+      final metadata = recording.metadataPath;
+      if (metadata != null) {
+        await File(metadata).delete();
+      }
     } catch (_) {}
   }
 

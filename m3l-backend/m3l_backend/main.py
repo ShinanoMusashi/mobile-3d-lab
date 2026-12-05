@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
-from m3l_backend.schemas import MotionClip, ScanSummary
+from m3l_backend.schemas import FrameMetadata, MotionClip, ScanSummary
 from m3l_backend.store import ScanStore
 
 PREVIEW_PATH = Path(__file__).with_name("preview.html")
@@ -39,15 +39,25 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     async def create_scan(
         video: UploadFile = File(...),
         motion: str = Form(...),
+        frame_metadata: UploadFile | None = File(default=None),
     ) -> ScanSummary:
         try:
             clip = MotionClip.model_validate_json(motion)
         except ValidationError as error:
             raise HTTPException(status_code=422, detail=error.errors()) from error
+        metadata_bytes = None
+        if frame_metadata is not None:
+            metadata_bytes = await frame_metadata.read()
+            try:
+                FrameMetadata.model_validate_json(metadata_bytes)
+            except ValidationError as error:
+                raise HTTPException(
+                    status_code=422, detail=error.errors(include_context=False, include_input=False)
+                ) from error
         payload = await video.read()
         if not payload:
             raise HTTPException(status_code=422, detail="video is empty")
-        return store.create(payload, clip)
+        return store.create(payload, clip, metadata_bytes)
 
     @app.get("/api/scans/{scan_id}", response_model=ScanSummary)
     def get_scan(scan_id: str) -> ScanSummary:
@@ -69,6 +79,13 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if path is None:
             raise HTTPException(status_code=404, detail="scan not found")
         return FileResponse(path, media_type="application/json", filename="motion.json")
+
+    @app.get("/api/scans/{scan_id}/frame-metadata")
+    def get_frame_metadata(scan_id: str) -> FileResponse:
+        path = store.frame_metadata_path(scan_id)
+        if path is None:
+            raise HTTPException(status_code=404, detail="frame metadata not found")
+        return FileResponse(path, media_type="application/json", filename="frame_metadata.json")
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app

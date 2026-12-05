@@ -1,5 +1,5 @@
 import { captureFrames } from "./frames.js";
-import { frameTimes, samplesWithPosition } from "./pose.js";
+import { frameTimes, markStableFrames, samplesWithPosition } from "./pose.js";
 import { PathScene } from "./scene.js";
 
 const list = document.querySelector("#list");
@@ -47,6 +47,21 @@ function describe(scan, extra) {
   return extra ? `${base} · ${extra}` : base;
 }
 
+function calibratedFrames(metadata, count = 12) {
+  // Keep the final sample clear of video end so browser seeking cannot clamp it.
+  const maxTime = metadata.frames.at(-1).videoTime - 0.1;
+  const usable = metadata.frames.filter((f) => f._stableTracking && f.videoTime <= maxTime);
+  if (!usable.length) return [];
+  const first = usable[0].videoTime, last = usable.at(-1).videoTime;
+  const selected = [];
+  for (let i = 0; i < count; i++) {
+    const target = first + (last-first) * i / Math.max(count-1, 1);
+    const closest = usable.reduce((best, f) => Math.abs(f.videoTime-target) < Math.abs(best.videoTime-target) ? f : best);
+    if (selected.at(-1) !== closest) selected.push(closest);
+  }
+  return selected;
+}
+
 async function selectScan(scan) {
   selectedId = scan.id;
   for (const button of list.querySelectorAll(".scan")) {
@@ -58,7 +73,25 @@ async function selectScan(scan) {
   const motion = await fetch(scan.motionUrl).then((response) => response.json());
   if (token !== captureToken) return;
   scene.setMotion(motion);
-  const times = frameTimes(samplesWithPosition(motion));
+  let selectedFrames = null;
+  let metadataWarning = "";
+  if (scan.frameMetadataUrl) {
+    try {
+      const response = await fetch(scan.frameMetadataUrl);
+      if (!response.ok) throw new Error("元数据不可用");
+      const metadata = await response.json();
+      if (token !== captureToken) return;
+      if (metadata.schemaVersion !== 1 || !metadata.frames?.length || metadata.videoTrackTransform?.length !== 6) throw new Error("不支持的元数据");
+      markStableFrames(metadata.frames);
+      scene.setFrameMetadata(metadata);
+      selectedFrames = calibratedFrames(metadata);
+    } catch (_) {
+      if (token !== captureToken) return;
+      scene.setMotion(motion);
+      metadataWarning = "帧数据读取失败，回退旧版估计 · ";
+    }
+  }
+  const times = selectedFrames ? selectedFrames.map((frame) => frame.videoTime) : frameTimes(samplesWithPosition(motion));
   if (times.length === 0) {
     stats.textContent = describe(scan, "没有可投射的姿态");
     return;
@@ -73,8 +106,9 @@ async function selectScan(scan) {
       },
     });
     if (token !== captureToken) return;
+    if (selectedFrames) frames.forEach((frame, index) => { frame.metadata = selectedFrames[index]; });
     scene.setFrames(frames);
-    stats.textContent = describe(scan, `已投射 ${frames.length} 帧`);
+    stats.textContent = describe(scan, selectedFrames ? `相机内参及位姿 · ${frames.length} 近似采样帧（固定预览距离）` : `${metadataWarning}旧版估计视场 · ${frames.length} 帧`);
   } catch (_) {
     if (token !== captureToken) return;
     stats.textContent = describe(scan, "视频帧未能投射");

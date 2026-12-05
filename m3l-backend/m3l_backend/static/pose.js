@@ -97,3 +97,31 @@ export function frameTimes(samples, count = 12) {
   }
   return times;
 }
+
+/** Keep only continuous normal tracking runs lasting at least one second. */
+export function markStableFrames(frames) {
+  const maxGap = 0.1;
+  let run = [];
+  let runId = 0;
+  const flush = () => {
+    if (run.length > 1 && run.at(-1).videoTime - run[0].videoTime >= 1) {
+      for (const frame of run) {
+        frame._stableTracking = true;
+        frame._stableRun = runId;
+      }
+      runId += 1;
+    }
+    run = [];
+  };
+  for (const frame of frames) {
+    frame._stableTracking = false;
+    frame._stableRun = null;
+    if (frame.trackingState !== 'normal') {
+      flush();
+      continue;
+    }
+    if (run.length && frame.videoTime - run.at(-1).videoTime > maxGap) flush();
+    run.push(frame);
+  }
+  flush();
+}

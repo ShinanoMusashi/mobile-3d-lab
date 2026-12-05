@@ -122,8 +122,8 @@ def test_preview_page_opens(tmp_path):
     client = TestClient(create_app(tmp_path))
     page = client.get("/")
     assert page.status_code == 200
-    assert "俯仰" in page.text
-    assert "投射" in page.text
+    assert 'id="video"' in page.text
+    assert 'id="view"' in page.text
     assert "/static/preview.js" in page.text
 
     script = client.get("/static/preview.js")
@@ -140,3 +140,78 @@ def test_preview_page_opens(tmp_path):
     spec = client.get("/openapi.json")
     assert spec.status_code == 200
     assert "/api/scans" in spec.json()["paths"]
+
+
+def _frame_metadata():
+    return {
+        "schemaVersion": 1,
+        "coordinateSystem": "arkit-world-y-up-meters",
+        "imageCoordinates": "captured-image-pixels",
+        "matrixLayout": "row-major",
+        "videoTrackTransform": [1, 0, 0, 1, 0, 0],
+        "frames": [
+            {
+                "timestamp": 123.0,
+                "videoTime": 0.0,
+                "imageWidth": 1920,
+                "imageHeight": 1440,
+                "intrinsics": [[1000, 0, 960], [0, 1000, 720], [0, 0, 1]],
+                "cameraToWorld": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+                "trackingState": "normal",
+                "trackingReason": None,
+            }
+        ],
+    }
+
+
+def test_frame_metadata_upload_and_old_scan_compatibility(tmp_path):
+    client = TestClient(create_app(tmp_path))
+    video = ("scan.mp4", b"video", "video/mp4")
+    old = client.post("/api/scans", files={"video": video}, data={"motion": _clip()})
+    assert old.status_code == 200
+    assert old.json()["frameMetadataUrl"] is None
+    assert client.get(f"/api/scans/{old.json()['id']}/frame-metadata").status_code == 404
+
+    # Old persisted meta.json files predate the optional URL field.
+    meta_path = tmp_path / old.json()["id"] / "meta.json"
+    old_meta = json.loads(meta_path.read_text())
+    old_meta.pop("frameMetadataUrl")
+    meta_path.write_text(json.dumps(old_meta))
+    assert client.get(f"/api/scans/{old.json()['id']}").json()["frameMetadataUrl"] is None
+
+    metadata = _frame_metadata()
+    created = client.post(
+        "/api/scans",
+        files={"video": video, "frame_metadata": ("frame_metadata.json", json.dumps(metadata), "application/json")},
+        data={"motion": _clip()},
+    )
+    assert created.status_code == 200
+    url = created.json()["frameMetadataUrl"]
+    assert url == f"/api/scans/{created.json()['id']}/frame-metadata"
+    assert client.get(url).json() == metadata
+    assert client.get(f"/api/scans/{created.json()['id']}").json()["frameMetadataUrl"] == url
+
+
+def test_bad_frame_metadata_rejected_without_creating_scan(tmp_path):
+    client = TestClient(create_app(tmp_path))
+    metadata = _frame_metadata()
+    metadata["frames"][0]["cameraToWorld"] = [[1]]
+    response = client.post(
+        "/api/scans",
+        files={"video": ("scan.mp4", b"video", "video/mp4"),
+               "frame_metadata": ("frame_metadata.json", json.dumps(metadata), "application/json")},
+        data={"motion": _clip()},
+    )
+    assert response.status_code == 422
+    assert client.get("/api/scans").json() == []
+
+    metadata = _frame_metadata()
+    metadata["frames"].append(metadata["frames"][0].copy())
+    response = client.post(
+        "/api/scans",
+        files={"video": ("scan.mp4", b"video", "video/mp4"),
+               "frame_metadata": ("frame_metadata.json", json.dumps(metadata), "application/json")},
+        data={"motion": _clip()},
+    )
+    assert response.status_code == 422
+    assert client.get("/api/scans").json() == []

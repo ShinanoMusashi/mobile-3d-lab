@@ -112,7 +112,7 @@
 <body>
   <header>
     <h1>扫描预览</h1>
-    <p>Y 向上、相机朝 -Z。拖拽旋转查看路径，手机模型跟随视频时间演示俯仰，采样帧沿相机方向投射。</p>
+    <p>Y 向上、相机朝 -Z。拖拽旋转查看路径，手机模型跟随视频时间；图像位于相机前的固定预览距离，并非重建结果。</p>
   </header>
   <main>
     <aside id="list"><div id="empty">还没有扫描。</div></aside>
@@ -121,7 +121,7 @@
       <div id="stats">选择一次扫描。</div>
       <div id="viewer">
         <canvas id="view"></canvas>
-        <div class="legend">绿点起点，红点终点。黄线是当前相机，贴图是采样帧。</div>
+        <div class="legend">绿点起点，红点终点。黄线是当前相机，贴图是近似采样帧。</div>
         <div class="hud">
           <label><input id="follow" type="checkbox" checked> 跟随视频</label>
           <label><input id="show-frames" type="checkbox" checked> 帧投射</label>

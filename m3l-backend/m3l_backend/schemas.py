@@ -1,7 +1,7 @@
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class Vec3(BaseModel):
@@ -42,6 +42,42 @@ class MotionClip(BaseModel):
         return self
 
 
+FiniteFloat = Annotated[float, Field(allow_inf_nan=False)]
+Row3 = Annotated[list[FiniteFloat], Field(min_length=3, max_length=3)]
+Row4 = Annotated[list[FiniteFloat], Field(min_length=4, max_length=4)]
+
+
+class RecordedFrame(BaseModel):
+    timestamp: FiniteFloat = Field(ge=0)
+    videoTime: FiniteFloat = Field(ge=0)
+    imageWidth: int = Field(gt=0)
+    imageHeight: int = Field(gt=0)
+    intrinsics: list[Row3] = Field(min_length=3, max_length=3)
+    cameraToWorld: list[Row4] = Field(min_length=4, max_length=4)
+    trackingState: str = Field(min_length=1)
+    trackingReason: str | None = None
+
+
+class FrameMetadata(BaseModel):
+    """ARKit frame data in raw image coordinates, matched to encoded video PTS."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schemaVersion: Literal[1]
+    coordinateSystem: Literal["arkit-world-y-up-meters"]
+    imageCoordinates: Literal["captured-image-pixels"]
+    matrixLayout: Literal["row-major"]
+    videoTrackTransform: list[FiniteFloat] = Field(min_length=6, max_length=6)
+    frames: list[RecordedFrame] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def frames_in_order(self) -> "FrameMetadata":
+        for previous, current in zip(self.frames, self.frames[1:]):
+            if current.timestamp <= previous.timestamp or current.videoTime <= previous.videoTime:
+                raise ValueError("frame timestamps and video times must be strictly increasing")
+        return self
+
+
 class ScanSummary(BaseModel):
     id: str
     createdAt: datetime
@@ -49,6 +85,7 @@ class ScanSummary(BaseModel):
     sampleCount: int
     videoUrl: str
     motionUrl: str
+    frameMetadataUrl: str | None = None
 
 
 def clip_duration_sec(clip: MotionClip) -> float:

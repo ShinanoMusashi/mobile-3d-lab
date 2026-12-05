@@ -59,10 +59,65 @@ function projectedPlane(canvas, distance) {
   return { plane, aspect };
 }
 
+// Back-project raw sensor pixels into ARKit's camera frame, whose viewing axis is -Z.
+function calibratedCorners(frame, distance) {
+  const [[fx, , cx], [, fy, cy]] = frame.intrinsics;
+  const { imageWidth: w, imageHeight: h } = frame;
+  if (!(fx > 0 && fy > 0 && w > 0 && h > 0)) throw new Error("无效相机内参");
+  return [[0, 0], [w, 0], [w, h], [0, h]].map(([x, y]) => [
+    (x - cx) * distance / fx,
+    -(y - cy) * distance / fy,
+    -distance,
+  ]);
+}
+
+function calibratedFrustum(corners, color) {
+  const positions = [];
+  for (const corner of corners) positions.push(0, 0, 0, ...corner);
+  for (let i = 0; i < corners.length; i++) positions.push(...corners[i], ...corners[(i + 1) % corners.length]);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  return new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color }));
+}
+
+function calibratedPlane(canvas, frame, trackTransform, distance) {
+  const corners = calibratedCorners(frame, distance);
+  const [a, b, c, d, tx, ty] = trackTransform;
+  const pixels = [[0, 0], [frame.imageWidth, 0], [frame.imageWidth, frame.imageHeight], [0, frame.imageHeight]];
+  let displayPixels = pixels.map(([x, y]) => [a*x + c*y + tx, b*x + d*y + ty]);
+  const predictedWidth = Math.max(...displayPixels.map((p) => p[0])) - Math.min(...displayPixels.map((p) => p[0]));
+  const predictedHeight = Math.max(...displayPixels.map((p) => p[1])) - Math.min(...displayPixels.map((p) => p[1]));
+  const aspect = canvas.width / canvas.height;
+  const aspectError = (x) => Math.abs(Math.log(aspect / x));
+  if (aspectError(frame.imageWidth / frame.imageHeight) + 0.03 < aspectError(predictedWidth / predictedHeight)) {
+    // Some decoders expose unrotated raw pixels; preserve their mapping.
+    displayPixels = pixels;
+  }
+  const xs = displayPixels.map((p) => p[0]);
+  const ys = displayPixels.map((p) => p[1]);
+  const minX = Math.min(...xs), minY = Math.min(...ys);
+  const width = Math.max(...xs) - minX, height = Math.max(...ys) - minY;
+  if (!(width > 0 && height > 0)) throw new Error("无效视频变换");
+  // drawImage(video) uses the browser's displayed (track-rotated) video orientation.
+  const uvs = displayPixels.flatMap(([x, y]) => [(x-minX)/width, 1-(y-minY)/height]);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(corners.flat(), 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex([0, 3, 1, 1, 3, 2]);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const plane = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+    map: texture, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false,
+  }));
+  return { plane, corners };
+}
+
 export class PathScene {
   constructor(canvas) {
     this.canvas = canvas;
     this.samples = [];
+    this.frameMetadata = null;
+    this.lastFrustumTime = -Infinity;
     this.aspect = 9 / 16;
     this.framesVisible = true;
     this.fitTarget = new THREE.Vector3();
@@ -149,6 +204,7 @@ export class PathScene {
   setProjectionAspect(aspect) {
     if (!aspect || !Number.isFinite(aspect)) return;
     this.aspect = aspect;
+    if (this.frameMetadata) return;
     if (this.frustum) {
       this.rig.remove(this.frustum);
       disposeObject(this.frustum);
@@ -158,7 +214,26 @@ export class PathScene {
   }
 
   setMotion(motion) {
+    this.frameMetadata = null;
+    this.setProjectionAspect(this.aspect);
     this.samples = preparePoses(samplesWithPosition(motion));
+    this.rebuildPath();
+    this.clearFrames();
+    this.rig.visible = this.samples.length > 0;
+    if (this.samples.length > 0) this.setTime(this.samples[0].t);
+    this.fit();
+  }
+
+  setFrameMetadata(metadata) {
+    this.frameMetadata = metadata;
+    this.lastFrustumTime = -Infinity;
+    this.samples = metadata.frames.map((frame) => {
+      const m = new THREE.Matrix4().set(...frame.cameraToWorld.flat());
+      const position = new THREE.Vector3();
+      const quaternion = new THREE.Quaternion();
+      m.decompose(position, quaternion, new THREE.Vector3());
+      return { t: frame.videoTime, position, quaternion, stable: frame._stableTracking, stableRun: frame._stableRun };
+    });
     this.rebuildPath();
     this.clearFrames();
     this.rig.visible = this.samples.length > 0;
@@ -171,13 +246,28 @@ export class PathScene {
       this.pathGroup.remove(child);
       disposeObject(child);
     }
-    const points = this.samples.map((sample) => sample.position);
-    if (points.length >= 2) {
-      const geometry = new THREE.BufferGeometry().setFromPoints(points);
-      this.pathGroup.add(
-        new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: 0x8fd3ff })),
-      );
+    const points = this.samples.filter((sample) => sample.stable !== false).map((sample) => sample.position);
+    // Break the path at gaps or limited tracking, rather than drawing invented segments.
+    let run = [];
+    const addRun = () => {
+      if (run.length >= 2) {
+        const geometry = new THREE.BufferGeometry().setFromPoints(run);
+        this.pathGroup.add(new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: 0x8fd3ff })));
+      }
+      run = [];
+    };
+    let previousRun = null;
+    for (const sample of this.samples) {
+      if (sample.stable === false) {
+        addRun();
+        previousRun = null;
+      } else {
+        if (previousRun !== null && sample.stableRun !== previousRun) addRun();
+        run.push(sample.position);
+        previousRun = sample.stableRun ?? null;
+      }
     }
+    addRun();
     if (points.length > 0) {
       const box = new THREE.Box3().setFromPoints(points);
       const center = box.getCenter(new THREE.Vector3());
@@ -213,8 +303,13 @@ export class PathScene {
       const group = new THREE.Group();
       group.position.copy(this.scratchPosition);
       group.quaternion.copy(this.scratchQuaternion);
-      const { plane, aspect } = projectedPlane(frame.canvas, PROJECTION_DISTANCE);
-      group.add(plane, frustumLines(aspect, PROJECTION_DISTANCE, 0x8fd3ff));
+      if (frame.metadata && this.frameMetadata) {
+        const { plane, corners } = calibratedPlane(frame.canvas, frame.metadata, this.frameMetadata.videoTrackTransform, PROJECTION_DISTANCE);
+        group.add(plane, calibratedFrustum(corners, 0x8fd3ff));
+      } else {
+        const { plane, aspect } = projectedPlane(frame.canvas, PROJECTION_DISTANCE);
+        group.add(plane, frustumLines(aspect, PROJECTION_DISTANCE, 0x8fd3ff));
+      }
       this.framesGroup.add(group);
     }
     this.framesGroup.visible = this.framesVisible;
@@ -238,8 +333,39 @@ export class PathScene {
     ) {
       return null;
     }
+    if (this.frameMetadata) {
+      const frames = this.frameMetadata.frames;
+      let lo = 0, hi = frames.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (frames[mid].videoTime <= time) lo = mid; else hi = mid - 1;
+      }
+      const frame = frames[lo];
+      const next = frames[lo + 1];
+      const betweenRuns = next && time > frame.videoTime && next._stableRun !== frame._stableRun;
+      if (!frame._stableTracking || betweenRuns || time - frame.videoTime > 0.1) {
+        this.rig.visible = false;
+        return null;
+      }
+      this.rig.visible = true;
+    }
     this.rig.position.copy(this.scratchPosition);
     this.rig.quaternion.copy(this.scratchQuaternion);
+    if (this.frameMetadata && Math.abs(time - this.lastFrustumTime) >= 0.25) {
+      const frames = this.frameMetadata.frames;
+      let lo = 0, hi = frames.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (frames[mid].videoTime <= time) lo = mid; else hi = mid - 1;
+      }
+      if (this.frustum) {
+        this.rig.remove(this.frustum);
+        disposeObject(this.frustum);
+      }
+      this.frustum = calibratedFrustum(calibratedCorners(frames[lo], PROJECTION_DISTANCE), 0xffcc66);
+      this.rig.add(this.frustum);
+      this.lastFrustumTime = time;
+    }
     this.euler.setFromQuaternion(this.scratchQuaternion, "YXZ");
     this.angles.pitch = this.euler.x;
     this.angles.yaw = this.euler.y;
@@ -248,7 +374,7 @@ export class PathScene {
   }
 
   fit() {
-    const points = this.samples.map((sample) => sample.position);
+    const points = this.samples.filter((sample) => sample.stable !== false).map((sample) => sample.position);
     const box = new THREE.Box3();
     if (points.length > 0) box.setFromPoints(points);
     else box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(1, 1, 1));

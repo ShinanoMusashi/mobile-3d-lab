@@ -10,7 +10,7 @@ class ScanStore:
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)
 
-    def create(self, video: bytes, clip: MotionClip) -> ScanSummary:
+    def create(self, video: bytes, clip: MotionClip, frame_metadata: bytes | None = None) -> ScanSummary:
         scan_id = str(uuid.uuid4())
         folder = self.root / scan_id
         folder.mkdir()
@@ -21,9 +21,14 @@ class ScanStore:
             sampleCount=len(clip.samples),
             videoUrl=f"/api/scans/{scan_id}/video",
             motionUrl=f"/api/scans/{scan_id}/motion",
+            frameMetadataUrl=(
+                f"/api/scans/{scan_id}/frame-metadata" if frame_metadata is not None else None
+            ),
         )
         (folder / "video.mp4").write_bytes(video)
         (folder / "motion.json").write_text(clip.model_dump_json(), encoding="utf-8")
+        if frame_metadata is not None:
+            (folder / "frame_metadata.json").write_bytes(frame_metadata)
         (folder / "meta.json").write_text(summary.model_dump_json(), encoding="utf-8")
         return summary
 
@@ -46,6 +51,10 @@ class ScanStore:
 
     def motion_path(self, scan_id: str) -> Path | None:
         path = self._folder(scan_id) / "motion.json"
+        return path if path.is_file() else None
+
+    def frame_metadata_path(self, scan_id: str) -> Path | None:
+        path = self._folder(scan_id) / "frame_metadata.json"
         return path if path.is_file() else None
 
     def _folder(self, scan_id: str) -> Path:

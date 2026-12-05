@@ -34,8 +34,8 @@ import UIKit
       case "stop":
         self.frameRecorder.stop { stopResult in
           switch stopResult {
-          case .success(let path):
-            result(path)
+          case .success(let paths):
+            result(["videoPath": paths.videoPath, "metadataPath": paths.metadataPath])
           case .failure(let error):
             result(FlutterError(code: "recorder", message: error.localizedDescription, details: nil))
           }

@@ -1,6 +1,13 @@
 import 'package:flutter/services.dart';
 
-/// Writes ARKit `capturedImage` buffers to an mp4 on iOS.
+class RecordedScan {
+  const RecordedScan({required this.videoPath, this.metadataPath});
+
+  final String videoPath;
+  final String? metadataPath;
+}
+
+/// Records AR camera frames to an mp4 and, on iOS, a frame metadata sidecar.
 class ArFrameRecorder {
   static const _channel = MethodChannel('m3l/recorder');
 
@@ -8,11 +15,22 @@ class ArFrameRecorder {
     return _channel.invokeMethod<void>('start');
   }
 
-  Future<String> stop() async {
-    final path = await _channel.invokeMethod<String>('stop');
-    if (path == null || path.isEmpty) {
-      throw StateError('Recorder did not return a video path.');
+  Future<RecordedScan> stop() async {
+    final result = await _channel.invokeMethod<dynamic>('stop');
+    // Android and older native recorders return only the video path.
+    if (result is String && result.isNotEmpty) {
+      return RecordedScan(videoPath: result);
     }
-    return path;
+    if (result is Map) {
+      final videoPath = result['videoPath'];
+      final metadataPath = result['metadataPath'];
+      if (videoPath is String &&
+          videoPath.isNotEmpty &&
+          metadataPath is String &&
+          metadataPath.isNotEmpty) {
+        return RecordedScan(videoPath: videoPath, metadataPath: metadataPath);
+      }
+    }
+    throw StateError('Recorder did not return a valid recording.');
   }
 }

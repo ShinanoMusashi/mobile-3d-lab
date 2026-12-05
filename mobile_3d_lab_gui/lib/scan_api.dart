@@ -57,6 +57,7 @@ class ScanApi {
   Future<ScanCreated> uploadScan({
     required String videoPath,
     required MotionClip motion,
+    String? metadataPath,
     void Function(int sent, int total)? onProgress,
   }) async {
     final form = FormData.fromMap({
@@ -66,6 +67,12 @@ class ScanApi {
         contentType: DioMediaType('video', 'mp4'),
       ),
       'motion': jsonEncode(motion.toJson()),
+      if (metadataPath != null)
+        'frame_metadata': await MultipartFile.fromFile(
+          metadataPath,
+          filename: 'frame_metadata.json',
+          contentType: DioMediaType('application', 'json'),
+        ),
     });
     final response = await _dio.post<dynamic>(
       '/api/scans',
