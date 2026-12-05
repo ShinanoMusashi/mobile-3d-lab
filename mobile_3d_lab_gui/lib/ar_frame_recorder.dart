@@ -7,7 +7,7 @@ class RecordedScan {
   final String? metadataPath;
 }
 
-/// Records AR camera frames to an mp4 and, on iOS, a frame metadata sidecar.
+/// Records AR camera frames to an mp4 and a frames.json sidecar.
 class ArFrameRecorder {
   static const _channel = MethodChannel('m3l/recorder');
 
@@ -17,7 +17,7 @@ class ArFrameRecorder {
 
   Future<RecordedScan> stop() async {
     final result = await _channel.invokeMethod<dynamic>('stop');
-    // Android and older native recorders return only the video path.
+    // Older native recorders returned only the video path.
     if (result is String && result.isNotEmpty) {
       return RecordedScan(videoPath: result);
     }

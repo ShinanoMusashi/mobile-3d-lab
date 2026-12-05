@@ -47,7 +47,7 @@ def main():
     if sha != EXPECTED_SHA256:
         raise ValueError(f'Unexpected model weight SHA256: {sha}')
     metadata = json.loads((args.scan / 'frame_metadata.json').read_text())
-    if metadata.get('schemaVersion') != 1 or metadata.get('imageCoordinates') != 'captured-image-pixels':
+    if (metadata.get('schemaVersion'), metadata.get('imageCoordinates'), metadata.get('matrixLayout')) != (1, 'captured-image-pixels', 'row-major') or metadata.get('coordinateSystem') not in ('arkit-world-y-up-meters', 'arcore-world-y-up-meters'):
         raise ValueError('Unsupported frame metadata format')
     frames = metadata['frames']
     if any(not np.isfinite(t) or t < frames[0]['videoTime'] or t > frames[-1]['videoTime'] for t in args.times):

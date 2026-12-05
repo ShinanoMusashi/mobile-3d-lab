@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Back-project selected RGB/depth frames using recorded ARKit camera poses.
+"""Back-project selected RGB/depth frames using recorded ARKit or ARCore camera poses.
 
 Inputs are experimental: each .npy must be a 2-D, original-sensor-orientation,
 full-resolution array of *axial Z depth* in metres. Estimated metric scale and
@@ -110,8 +110,9 @@ def run(scan_dir, output_dir, requested, stride, min_depth, max_depth):
     if stride < 1 or not 0 < min_depth < max_depth:
         raise ValueError("stride must be positive and 0 < min-depth < max-depth")
     metadata = json.loads((scan_dir / "frame_metadata.json").read_text())
-    if tuple(metadata.get(k) for k in ("schemaVersion", "coordinateSystem", "imageCoordinates", "matrixLayout")) != (
-            1, "arkit-world-y-up-meters", "captured-image-pixels", "row-major"):
+    if tuple(metadata.get(k) for k in ("schemaVersion", "imageCoordinates", "matrixLayout")) != (
+            1, "captured-image-pixels", "row-major") or metadata.get("coordinateSystem") not in (
+            "arkit-world-y-up-meters", "arcore-world-y-up-meters"):
         raise ValueError("unsupported frame metadata format")
     frames = metadata["frames"]
     if not frames:
@@ -170,7 +171,8 @@ def run(scan_dir, output_dir, requested, stride, min_depth, max_depth):
     write_ply(output_dir / "combined.ply", np.concatenate(point_sets), np.concatenate(color_sets))
     preview_written = write_diagnostic(output_dir / "frame_overlay.png", point_sets)
     report = {"scan": str(scan_dir), "depthConvention": "assumed optical-axis Z depth, meters",
-              "imageCoordinates": "unrotated captured image pixels", "worldCoordinates": "ARKit, meters",
+              "imageCoordinates": "unrotated captured image pixels",
+              "worldCoordinates": metadata.get("coordinateSystem"),
               "depthValidityRangeMeters": [min_depth, max_depth], "pixelStride": stride,
               "frameResults": report_frames, "diagnosticImage": "frame_overlay.png" if preview_written else None,
               "note": "Raw overlay of unregistered point clouds; estimated scale and model depth convention are unverified."}

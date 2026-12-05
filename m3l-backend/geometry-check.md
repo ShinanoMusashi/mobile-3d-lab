@@ -1,6 +1,6 @@
-# iOS 扫描两帧几何检查
+# 扫描两帧几何检查
 
-此工具检查两帧之间的画面特征与 ARKit 位姿、相机内参是否大致一致。它读取扫描目录里的 `video.mp4` 和 `frame_metadata.json`，不修改扫描数据，也不生成重建模型。旧扫描或 Android 扫描如果没有逐帧元数据，不能使用此工具。
+此工具检查两帧之间的画面特征与相机位姿、相机内参是否大致一致。它读取扫描目录里的 `video.mp4` 和 `frame_metadata.json`，不修改扫描数据，也不生成重建模型。没有逐帧元数据的旧扫描不能使用此工具。位姿可以来自 ARKit 或 ARCore；两者都使用 Y 轴向上的米制世界坐标，以及 X 向右、Y 向上、朝向负 Z 的相机坐标。
 
 ## 准备独立环境
 
@@ -30,7 +30,7 @@ ffprobe -version
 - 同时看得到静止、有纹理的区域的两帧；两帧之间有少量平移，但不要隔得太远以至于画面没有重叠。行人、腿、屏幕变化等动态区域会造成错误匹配。
 - 多组不同时间的帧。两帧基线非常小会导致结果不稳定；脚本在位移小于 1 厘米时提示，但超过该值也不代表结果可靠。
 
-可以用以下只读命令查看每秒附近记录到的状态和 ARKit 位置，帮助挑选时间；把目录改成自己的扫描目录：
+可以用以下只读命令查看每秒附近记录到的状态和相机位置，帮助挑选时间；把目录改成自己的扫描目录：
 
 ```bash
 /tmp/m3l-geometry-env/bin/python - data/scans/扫描ID <<'PY'
@@ -46,7 +46,7 @@ PY
 
 ## 结果怎么看
 
-输出是 JSON。`metadataSeconds` 是实际选中的时间；`decodedPTSSeconds` 和 `ptsDifferenceSeconds` 用来核对视频帧与元数据的时间。`trackingStates` 为选中帧的追踪状态；`baselineMetersReportedByARKit` 是 ARKit 报告的两帧位移，不是实测距离。
+输出是 JSON。`metadataSeconds` 是实际选中的时间；`decodedPTSSeconds` 和 `ptsDifferenceSeconds` 用来核对视频帧与元数据的时间。`trackingStates` 为选中帧的追踪状态；`baselineMetersReportedByARKit` 是位姿报告的两帧位移，不是实测距离。Android 扫描也写在这个字段里。
 
 `descriptorMatches` 是 SIFT 特征匹配数；`visualRansacInliers` 是单独由图像估计基础矩阵时保留的匹配数。程序使用相机内参和 ARKit 相对位姿计算这些内点的极线误差：`epipolarErrorPixelsMedian` 和 `epipolarErrorPixelsP90` 以 `analysisImageSize` 所示缩放图像上的像素为单位，不能直接与原分辨率的像素误差比较。`positiveDepthBothCameras` 表示三角化点落在两个相机前方的数量，应与内点数一起看。
 

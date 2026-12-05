@@ -3,8 +3,10 @@ package com.example.mobile_3d_lab_gui
 import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
+import android.graphics.ImageFormat
 import android.graphics.SurfaceTexture
-import android.net.Uri
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.opengl.GLES20
 import android.os.Handler
 import android.os.HandlerThread
@@ -17,11 +19,12 @@ import androidx.core.content.ContextCompat
 import com.google.ar.core.ArCoreApk
 import com.google.ar.core.Config
 import com.google.ar.core.Frame
-import com.google.ar.core.RecordingConfig
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingFailureReason
 import com.google.ar.core.TrackingState
 import com.google.ar.core.exceptions.CameraNotAvailableException
+import com.google.ar.core.exceptions.DeadlineExceededException
+import com.google.ar.core.exceptions.NotYetAvailableException
 import com.google.ar.core.exceptions.UnavailableException
 import io.flutter.plugin.platform.PlatformView
 import java.io.File
@@ -50,7 +53,16 @@ class ArCoreCameraView(
     private var permissionRequestInFlight = false
     private var recording = false
     private var recordingFile: File? = null
-    private var pausedRecordingPath: String? = null
+    private var metadataFile: File? = null
+    private var writer: CapturedVideoWriter? = null
+    private val recordedFrames = ArrayList<RecordedFrame>()
+    private var startTimestampNs = -1L
+    private var lastTimestampNs = -1L
+    private var lastVideoTick = -1L
+    private var recordingError: String? = null
+    private var pausedRecording: Map<String, String>? = null
+    private var pendingStopError: String? = null
+    private var sensorOrientation: Int? = null
     private var reportedReady = false
     private var renderRunning = false
     private var renderThread: HandlerThread? = null
@@ -118,14 +130,13 @@ class ArCoreCameraView(
 
     fun pause() {
         synchronized(sessionLock) {
-            if (recording) {
+            if (recording || writer != null || recordingError != null) {
                 try {
-                    session?.stopRecording()
+                    pausedRecording = finishRecording()
                 } catch (error: Exception) {
                     Log.e(TAG, "stop recording on pause", error)
+                    pendingStopError = error.message ?: "Could not finish the video."
                 }
-                recording = false
-                pausedRecordingPath = recordingFile?.absolutePath
             }
             if (resumed) {
                 session?.pause()
@@ -145,37 +156,38 @@ class ArCoreCameraView(
 
     fun startRecording() {
         synchronized(sessionLock) {
-            val current = session ?: throw IllegalStateException("The AR camera is not ready.")
-            if (!resumed) throw IllegalStateException("The AR camera is not ready.")
+            if (session == null || !resumed) throw IllegalStateException("The AR camera is not ready.")
             if (recording) throw IllegalStateException("Recording is already in progress.")
-            val file = File(activity.cacheDir, "m3l-${UUID.randomUUID()}.mp4")
-            current.startRecording(
-                RecordingConfig(current)
-                    .setMp4DatasetUri(Uri.fromFile(file))
-                    .setAutoStopOnPause(false),
-            )
-            recordingFile = file
-            pausedRecordingPath = null
+            val video = File(activity.cacheDir, "m3l-${UUID.randomUUID()}.mp4")
+            recordingFile = video
+            metadataFile = File(video.parentFile, "${video.nameWithoutExtension}.frames.json")
+            writer?.abandon()
+            writer = null
+            recordedFrames.clear()
+            startTimestampNs = -1L
+            lastTimestampNs = -1L
+            lastVideoTick = -1L
+            recordingError = null
+            pausedRecording = null
+            pendingStopError = null
             recording = true
         }
     }
 
-    fun stopRecording(): String {
+    fun stopRecording(): Map<String, String> {
         synchronized(sessionLock) {
-            pausedRecordingPath?.let { path ->
-                pausedRecordingPath = null
-                return path
+            pausedRecording?.let { finished ->
+                pausedRecording = null
+                return finished
             }
-            val current = session ?: throw IllegalStateException("The AR camera is not ready.")
-            val file = recordingFile ?: throw IllegalStateException("Recording has not started.")
-            if (recording) {
-                current.stopRecording()
-                recording = false
+            pendingStopError?.let { message ->
+                pendingStopError = null
+                throw IllegalStateException(message)
             }
-            if (!file.exists() || file.length() == 0L) {
-                throw IllegalStateException("No camera frames were recorded.")
+            if (!recording && writer == null && recordingError == null) {
+                throw IllegalStateException("Recording has not started.")
             }
-            return file.absolutePath
+            return finishRecording()
         }
     }
 
@@ -254,10 +266,188 @@ class ArCoreCameraView(
                 current.setDisplayGeometry(displayRotation, width, height)
                 viewportChanged = false
             }
-            current.update()
+            val updated = current.update()
+            if (recording) captureFrame(updated)
+            updated
         }
         background.draw(frame)
         publishPose(frame)
+    }
+
+    /**
+     * Caller holds [sessionLock]. Records the physical camera pose and the unrotated
+     * CPU image. Motion samples still use the display-oriented pose.
+     */
+    private fun captureFrame(frame: Frame) {
+        if (recordingError != null) return
+        val timestampNs = frame.timestamp
+        if (timestampNs <= lastTimestampNs) return
+        val image = try {
+            frame.acquireCameraImage()
+        } catch (_: NotYetAvailableException) {
+            return
+        } catch (_: DeadlineExceededException) {
+            return
+        } catch (error: Exception) {
+            failRecording(error)
+            return
+        }
+        try {
+            if (image.format != ImageFormat.YUV_420_888) {
+                throw IllegalStateException("Camera image is not YUV420.")
+            }
+            val crop = image.cropRect
+            if (crop.left != 0 || crop.top != 0 || crop.width() != image.width || crop.height() != image.height) {
+                throw IllegalStateException("Camera image crop is not the full frame.")
+            }
+            val imageWidth = image.width
+            val imageHeight = image.height
+            if (imageWidth % 2 != 0 || imageHeight % 2 != 0) {
+                throw IllegalStateException("Camera image dimensions must be even.")
+            }
+            val active = writer ?: startWriter(imageWidth, imageHeight, timestampNs)
+            if (imageWidth != active.width || imageHeight != active.height) {
+                throw IllegalStateException("Camera image size changed during recording.")
+            }
+            val elapsedNs = timestampNs - startTimestampNs
+            if (elapsedNs < 0L) return
+            val ticks = videoTicks(elapsedNs)
+            if (ticks <= lastVideoTick) return
+            val metadata = frameMetadata(frame, imageWidth, imageHeight, ticks, timestampNs) ?: return
+            if (!active.write(image, presentationTimeUs(ticks))) return
+            lastTimestampNs = timestampNs
+            lastVideoTick = ticks
+            recordedFrames.add(metadata)
+        } catch (error: Exception) {
+            failRecording(error)
+        } finally {
+            image.close()
+        }
+    }
+
+    private fun startWriter(imageWidth: Int, imageHeight: Int, timestampNs: Long): CapturedVideoWriter {
+        val video = recordingFile ?: throw IllegalStateException("Recording has not started.")
+        val sensor = sensorOrientation ?: backCameraSensorOrientation().also { sensorOrientation = it }
+        val created = CapturedVideoWriter.start(
+            video,
+            imageWidth,
+            imageHeight,
+            orientationHint(sensor, displayRotationDegrees()),
+        )
+        writer = created
+        startTimestampNs = timestampNs
+        return created
+    }
+
+    private fun frameMetadata(
+        frame: Frame,
+        imageWidth: Int,
+        imageHeight: Int,
+        ticks: Long,
+        timestampNs: Long,
+    ): RecordedFrame? {
+        val camera = frame.camera
+        val intrinsics = camera.imageIntrinsics
+        val dimensions = intrinsics.imageDimensions
+        if (dimensions[0] != imageWidth || dimensions[1] != imageHeight) {
+            throw IllegalStateException("Intrinsics do not match the camera image.")
+        }
+        val focal = intrinsics.focalLength
+        val principal = intrinsics.principalPoint
+        if (focal.size < 2 || principal.size < 2 || focal[0] <= 0f || focal[1] <= 0f) {
+            throw IllegalStateException("Camera intrinsics are not valid.")
+        }
+        val matrix = FloatArray(16)
+        camera.pose.toMatrix(matrix, 0)
+        if (matrix.any { !it.isFinite() }) return null
+        val (state, reason) = frameTracking(camera.trackingState, camera.trackingFailureReason)
+        return RecordedFrame(
+            timestamp = timestampNs / 1_000_000_000.0,
+            videoTime = ticks / 600.0,
+            imageWidth = imageWidth,
+            imageHeight = imageHeight,
+            intrinsics = intrinsicsMatrix(focal[0], focal[1], principal[0], principal[1]),
+            cameraToWorld = rowMajorCameraToWorld(matrix),
+            trackingState = state,
+            trackingReason = reason,
+        )
+    }
+
+    private fun finishRecording(): Map<String, String> {
+        val error = recordingError
+        val video = recordingFile
+        val metadata = metadataFile
+        val currentWriter = writer
+        val frames = recordedFrames.toList()
+        recording = false
+        recordingError = null
+        writer = null
+        recordingFile = null
+        metadataFile = null
+        recordedFrames.clear()
+        startTimestampNs = -1L
+        lastTimestampNs = -1L
+        lastVideoTick = -1L
+        try {
+            if (error != null) throw IllegalStateException(error)
+            if (currentWriter == null || frames.isEmpty() || video == null || metadata == null) {
+                throw IllegalStateException("No camera frames were recorded.")
+            }
+            currentWriter.finish()
+            writeFrameMetadata(metadata, currentWriter.transform, frames)
+            if (!video.exists() || video.length() == 0L || !metadata.exists()) {
+                throw IllegalStateException("No camera frames were recorded.")
+            }
+            return mapOf(
+                "videoPath" to video.absolutePath,
+                "metadataPath" to metadata.absolutePath,
+            )
+        } catch (failure: Exception) {
+            currentWriter?.abandon()
+            video?.delete()
+            metadata?.delete()
+            if (failure is IllegalStateException) throw failure
+            throw IllegalStateException(failure.message ?: "Could not finish the video.")
+        }
+    }
+
+    private fun failRecording(error: Exception) {
+        Log.e(TAG, "record frame", error)
+        recordingError = error.message ?: "Could not record a camera frame."
+        recording = false
+    }
+
+    private fun displayRotationDegrees(): Int = when (displayRotation) {
+        Surface.ROTATION_90 -> 90
+        Surface.ROTATION_180 -> 180
+        Surface.ROTATION_270 -> 270
+        else -> 0
+    }
+
+    private fun backCameraSensorOrientation(): Int {
+        val manager = activity.getSystemService(CameraManager::class.java)
+        val backCamera = manager.cameraIdList.firstOrNull { id ->
+            manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) ==
+                CameraCharacteristics.LENS_FACING_BACK
+        }
+        return backCamera?.let { id ->
+            manager.getCameraCharacteristics(id).get(CameraCharacteristics.SENSOR_ORIENTATION)
+        } ?: 90
+    }
+
+    private fun frameTracking(state: TrackingState, reason: TrackingFailureReason): Pair<String, String?> {
+        return when (state) {
+            TrackingState.TRACKING -> "normal" to null
+            TrackingState.STOPPED -> "notAvailable" to null
+            TrackingState.PAUSED -> "limited" to when (reason) {
+                TrackingFailureReason.EXCESSIVE_MOTION -> "excessiveMotion"
+                TrackingFailureReason.INSUFFICIENT_FEATURES -> "insufficientFeatures"
+                TrackingFailureReason.INSUFFICIENT_LIGHT -> "insufficientLight"
+                TrackingFailureReason.BAD_STATE -> "unknown"
+                TrackingFailureReason.CAMERA_UNAVAILABLE -> "unknown"
+                TrackingFailureReason.NONE -> null
+            }
+        }
     }
 
     private fun publishPose(frame: Frame) {

@@ -192,6 +192,36 @@ def test_frame_metadata_upload_and_old_scan_compatibility(tmp_path):
     assert client.get(f"/api/scans/{created.json()['id']}").json()["frameMetadataUrl"] == url
 
 
+def test_arcore_frame_metadata_is_stored(tmp_path):
+    client = TestClient(create_app(tmp_path))
+    metadata = _frame_metadata()
+    metadata["coordinateSystem"] = "arcore-world-y-up-meters"
+    motion = json.loads(_clip())
+    motion["coordinateSystem"] = "arcore-world-y-up-meters"
+    created = client.post(
+        "/api/scans",
+        files={
+            "video": ("scan.mp4", b"video", "video/mp4"),
+            "frame_metadata": ("frame_metadata.json", json.dumps(metadata), "application/json"),
+        },
+        data={"motion": json.dumps(motion)},
+    )
+    assert created.status_code == 200
+    assert created.json()["frameMetadataUrl"] == f"/api/scans/{created.json()['id']}/frame-metadata"
+    assert client.get(created.json()["frameMetadataUrl"]).json() == metadata
+
+    metadata["coordinateSystem"] = "custom-world"
+    rejected = client.post(
+        "/api/scans",
+        files={
+            "video": ("scan.mp4", b"video", "video/mp4"),
+            "frame_metadata": ("frame_metadata.json", json.dumps(metadata), "application/json"),
+        },
+        data={"motion": json.dumps(motion)},
+    )
+    assert rejected.status_code == 422
+
+
 def test_bad_frame_metadata_rejected_without_creating_scan(tmp_path):
     client = TestClient(create_app(tmp_path))
     metadata = _frame_metadata()

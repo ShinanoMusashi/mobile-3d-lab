@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check two captured frames against their ARKit poses; this does not test metric scale.
+"""Check two captured frames against their recorded camera poses; this does not test metric scale.
 
 Requires Python with numpy and opencv-python, plus ffmpeg and ffprobe on PATH.
 Example:
@@ -39,7 +39,7 @@ def main():
         if not shutil.which(executable):
             fail(f'{executable} is required on PATH')
     metadata = json.loads((args.scan_dir / 'frame_metadata.json').read_text())
-    if (metadata.get('schemaVersion'), metadata.get('coordinateSystem'), metadata.get('imageCoordinates'), metadata.get('matrixLayout')) != (1, 'arkit-world-y-up-meters', 'captured-image-pixels', 'row-major'):
+    if (metadata.get('schemaVersion'), metadata.get('imageCoordinates'), metadata.get('matrixLayout')) != (1, 'captured-image-pixels', 'row-major') or metadata.get('coordinateSystem') not in ('arkit-world-y-up-meters', 'arcore-world-y-up-meters'):
         fail('unsupported frame metadata format')
     frames = metadata['frames']
     if not frames:
@@ -94,6 +94,7 @@ def main():
     scale_matrix = np.diag([sx, sy, 1.0])
     K1, K2 = [scale_matrix @ np.asarray(f['intrinsics'], dtype=float) for f in selected]
     T1, T2 = [np.asarray(f['cameraToWorld'], dtype=float) for f in selected]
+    # OpenCV looks along +Z with Y down. ARKit and ARCore cameras look along -Z with Y up.
     Q = np.diag([1.0, -1.0, -1.0])
     R = Q @ T2[:3, :3].T @ T1[:3, :3] @ Q
     t = Q @ T2[:3, :3].T @ (T1[:3, 3] - T2[:3, 3])

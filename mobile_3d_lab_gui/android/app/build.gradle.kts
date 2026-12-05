@@ -50,4 +50,5 @@ flutter {
 
 dependencies {
     implementation("com.google.ar:core:1.46.0")
+    testImplementation("junit:junit:4.13.2")
 }

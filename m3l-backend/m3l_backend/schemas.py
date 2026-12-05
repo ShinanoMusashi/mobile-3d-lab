@@ -26,13 +26,16 @@ class MotionSample(BaseModel):
     tracking: str | None = None
 
 
+WorldCoordinateSystem = Literal[
+    "arkit-world-y-up-meters",
+    "arcore-world-y-up-meters",
+]
+
+
 class MotionClip(BaseModel):
     startedAt: datetime
     endedAt: datetime
-    coordinateSystem: Literal[
-        "arkit-world-y-up-meters",
-        "arcore-world-y-up-meters",
-    ] = "arkit-world-y-up-meters"
+    coordinateSystem: WorldCoordinateSystem = "arkit-world-y-up-meters"
     samples: list[MotionSample] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -59,12 +62,12 @@ class RecordedFrame(BaseModel):
 
 
 class FrameMetadata(BaseModel):
-    """ARKit frame data in raw image coordinates, matched to encoded video PTS."""
+    """Per-frame camera data in raw image coordinates, matched to encoded video PTS."""
 
     model_config = ConfigDict(extra="forbid")
 
     schemaVersion: Literal[1]
-    coordinateSystem: Literal["arkit-world-y-up-meters"]
+    coordinateSystem: WorldCoordinateSystem
     imageCoordinates: Literal["captured-image-pixels"]
     matrixLayout: Literal["row-major"]
     videoTrackTransform: list[FiniteFloat] = Field(min_length=6, max_length=6)
