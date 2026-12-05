@@ -12,3 +12,4 @@
 
 - [项目提案](PROJECT_PROPOSAL.md)
 - [预训练模型与 NUC 测试计划](PROJECT_PROPOSAL.md#nuc-baseline)
+- [初步采集后端](m3l-backend/README.md)：上传视频和 motion，并在浏览器预览视频与路径

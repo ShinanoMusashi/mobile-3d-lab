@@ -1,0 +1,28 @@
+[project]
+name = "m3l-backend"
+version = "0.1.0"
+description = "Upload a scan video and motion clip, then preview the path."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.6,<1",
+    "python-multipart>=0.0.20",
+    "uvicorn>=0.34.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "pytest>=8.3.4",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["m3l_backend"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"m3l_backend/preview.html" = "m3l_backend/preview.html"
+"m3l_backend/static" = "m3l_backend/static"
