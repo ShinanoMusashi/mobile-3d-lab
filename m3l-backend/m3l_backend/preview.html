@@ -81,6 +81,12 @@
       cursor: pointer;
     }
     .reconstruction button:disabled { opacity: 0.5; cursor: default; }
+    .view-mode { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; }
+    .view-mode button { color: inherit; background: #243140; border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; cursor: pointer; }
+    .view-mode button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+    .view-mode button:disabled { opacity: .5; cursor: default; }
+    #cloud-view-status { color: var(--muted); font-size: 13px; }
+    [hidden] { display: none !important; }
     #viewer {
       position: relative;
       height: min(68vh, 720px);
@@ -135,7 +141,7 @@
 <body>
   <header>
     <h1>扫描预览</h1>
-    <p>Y 向上、相机朝 -Z。拖拽旋转查看路径，手机模型跟随视频时间；图像位于相机前的固定预览距离，并非重建结果。</p>
+    <p>拖拽旋转、滚动缩放。轨迹视图展示拍摄路径；点云视图展示已生成的实验结果。</p>
   </header>
   <main>
     <aside id="list"><div id="empty">还没有扫描。</div></aside>
@@ -147,12 +153,18 @@
         <button id="reconstruction-start" type="button" hidden>生成点云</button>
         <a id="reconstruction-download" hidden>下载点云 PLY</a>
       </div>
+      <div class="view-mode" role="group" aria-label="三维视图">
+        <button id="view-path" type="button" aria-pressed="true">拍摄轨迹</button>
+        <button id="view-cloud" type="button" aria-pressed="false" disabled>实验点云</button>
+        <span id="cloud-view-status" role="status" aria-live="polite"></span>
+      </div>
       <div id="viewer">
         <canvas id="view"></canvas>
-        <div class="legend">绿点起点，红点终点。黄线是当前相机，贴图是近似采样帧。</div>
+        <div id="path-legend" class="legend">绿点起点，红点终点。黄线是当前相机，贴图是近似采样帧。</div>
+        <div id="cloud-legend" class="legend" hidden>实验点云：多帧直接叠加，尚未完成精确配准或降噪。</div>
         <div class="hud">
-          <label><input id="follow" type="checkbox" checked> 跟随视频</label>
-          <label><input id="show-frames" type="checkbox" checked> 帧投射</label>
+          <label id="follow-control"><input id="follow" type="checkbox" checked> 跟随视频</label>
+          <label id="frames-control"><input id="show-frames" type="checkbox" checked> 帧投射</label>
           <button id="reset-view" type="button">重置视角</button>
           <span id="pose"></span>
         </div>

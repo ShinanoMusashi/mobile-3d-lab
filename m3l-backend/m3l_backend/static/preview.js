@@ -1,6 +1,7 @@
 import { captureFrames } from "./frames.js";
 import { frameTimes, markStableFrames, samplesWithPosition } from "./pose.js";
 import { PathScene } from "./scene.js";
+import { parsePointCloud, readPointCloud } from "./ply.js";
 
 const list = document.querySelector("#list");
 const video = document.querySelector("#video");
@@ -12,6 +13,13 @@ const viewer = document.querySelector("#viewer");
 const reconstructionStatus = document.querySelector("#reconstruction-status");
 const reconstructionStart = document.querySelector("#reconstruction-start");
 const reconstructionDownload = document.querySelector("#reconstruction-download");
+const viewPath = document.querySelector("#view-path");
+const viewCloud = document.querySelector("#view-cloud");
+const cloudViewStatus = document.querySelector("#cloud-view-status");
+const pathLegend = document.querySelector("#path-legend");
+const cloudLegend = document.querySelector("#cloud-legend");
+const followControl = document.querySelector("#follow-control");
+const framesControl = document.querySelector("#frames-control");
 
 const scene = new PathScene(document.querySelector("#view"));
 let selectedId = null;
@@ -21,6 +29,10 @@ let reconstructionToken = 0;
 let reconstructionTimer = null;
 let reconstructionScan = null;
 let scansSignature = null;
+let cloudController = null;
+let cloudLoaded = false;
+let cloudUrl = null;
+let userChosePath = false;
 
 scene.timeSource = () => video.currentTime || 0;
 scene.onPose = (pose) => {
@@ -45,6 +57,59 @@ video.addEventListener("loadedmetadata", () => {
   }
 });
 
+function setViewMode(mode) {
+  const cloud = mode === "cloud" && cloudLoaded;
+  scene.setMode(cloud ? "cloud" : "path");
+  viewPath.setAttribute("aria-pressed", String(!cloud));
+  viewCloud.setAttribute("aria-pressed", String(cloud));
+  pathLegend.hidden = cloud;
+  cloudLegend.hidden = !cloud;
+  followControl.hidden = cloud;
+  framesControl.hidden = cloud;
+  poseReadout.hidden = cloud;
+}
+
+viewPath.addEventListener("click", () => {
+  userChosePath = true;
+  setViewMode("path");
+});
+viewCloud.addEventListener("click", () => {
+  if (cloudLoaded) setViewMode("cloud");
+  else if (cloudUrl && reconstructionScan) void loadPointCloud(cloudUrl, reconstructionScan, reconstructionToken);
+});
+
+async function loadPointCloud(url, scan, token) {
+  cloudController?.abort();
+  const controller = new AbortController();
+  cloudController = controller;
+  cloudUrl = url;
+  viewCloud.disabled = true;
+  cloudViewStatus.textContent = "正在加载点云…";
+  try {
+    const response = await fetch(url, {signal: controller.signal, cache: "no-store"});
+    if (!response.ok) throw new Error("无法下载点云");
+    const buffer = await readPointCloud(response);
+    if (token !== reconstructionToken || controller.signal.aborted || selectedId !== scan.id) return;
+    const data = parsePointCloud(buffer);
+    if (token !== reconstructionToken || controller.signal.aborted || selectedId !== scan.id) return;
+    scene.setPointCloud(data);
+    cloudLoaded = true;
+    viewCloud.textContent = "实验点云";
+    viewCloud.disabled = false;
+    cloudViewStatus.textContent = data.displayed === data.count
+      ? `显示 ${data.count.toLocaleString()} 个点`
+      : `显示 ${data.displayed.toLocaleString()} / ${data.count.toLocaleString()} 个点（均匀抽样）`;
+    if (!userChosePath) setViewMode("cloud");
+  } catch (error) {
+    if (token !== reconstructionToken || controller.signal.aborted || selectedId !== scan.id) return;
+    cloudViewStatus.textContent = `点云加载失败：${error.message || "请重试"}`;
+    viewCloud.textContent = "重试载入点云";
+    viewCloud.disabled = false;
+  } finally {
+    if (cloudController === controller) cloudController = null;
+  }
+}
+
 function reconstructionUrl(id) {
   return `/api/scans/${encodeURIComponent(id)}/reconstruction`;
 }
@@ -54,6 +119,16 @@ function resetReconstruction() {
   clearTimeout(reconstructionTimer);
   reconstructionTimer = null;
   reconstructionScan = null;
+  cloudController?.abort();
+  cloudController = null;
+  cloudLoaded = false;
+  cloudUrl = null;
+  userChosePath = false;
+  viewCloud.disabled = true;
+  viewCloud.textContent = "实验点云";
+  cloudViewStatus.textContent = "";
+  scene.clearPointCloud();
+  setViewMode("path");
   reconstructionStart.hidden = true;
   reconstructionStart.disabled = false;
   reconstructionDownload.hidden = true;
@@ -88,6 +163,7 @@ function displayReconstruction(data, scan) {
       reconstructionDownload.href = url;
       reconstructionDownload.download = `scan-${scan.id}.ply`;
       reconstructionDownload.hidden = false;
+      if (!cloudLoaded && !cloudController) void loadPointCloud(url, scan, reconstructionToken);
     } else {
       reconstructionStatus.textContent = "点云已生成，但下载地址不可用。";
     }
@@ -183,6 +259,7 @@ function calibratedFrames(metadata, count = 12) {
 
 async function selectScan(scan) {
   selectedId = scan.id;
+  scene.clearScan();
   for (const button of list.querySelectorAll(".scan")) {
     button.classList.toggle("selected", button.dataset.id === scan.id);
   }

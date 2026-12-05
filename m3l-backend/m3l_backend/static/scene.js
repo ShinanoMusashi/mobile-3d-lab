@@ -120,6 +120,7 @@ export class PathScene {
     this.lastFrustumTime = -Infinity;
     this.aspect = 9 / 16;
     this.framesVisible = true;
+    this.mode = "path";
     this.fitTarget = new THREE.Vector3();
     this.fitDistance = 2;
     this.disposed = false;
@@ -155,10 +156,12 @@ export class PathScene {
 
     this.pathGroup = new THREE.Group();
     this.framesGroup = new THREE.Group();
+    this.cloudGroup = new THREE.Group();
+    this.cloudGroup.visible = false;
     this.rig = new THREE.Group();
     this.phone = new THREE.Group();
     this.rig.add(this.phone);
-    this.scene.add(this.pathGroup, this.framesGroup, this.rig);
+    this.scene.add(this.pathGroup, this.framesGroup, this.cloudGroup, this.rig);
     this.buildPhone();
     this.setProjectionAspect(this.aspect);
 
@@ -213,15 +216,27 @@ export class PathScene {
     this.rig.add(this.frustum);
   }
 
+  clearScan() {
+    this.samples = [];
+    this.frameMetadata = null;
+    this.rig.visible = false;
+    this.clearFrames();
+    this.clearPointCloud();
+    for (const child of [...this.pathGroup.children]) {
+      this.pathGroup.remove(child);
+      disposeObject(child);
+    }
+  }
+
   setMotion(motion) {
     this.frameMetadata = null;
     this.setProjectionAspect(this.aspect);
     this.samples = preparePoses(samplesWithPosition(motion));
     this.rebuildPath();
     this.clearFrames();
-    this.rig.visible = this.samples.length > 0;
-    if (this.samples.length > 0) this.setTime(this.samples[0].t);
-    this.fit();
+    this.rig.visible = this.mode === "path" && this.samples.length > 0;
+    if (this.samples.length > 0 && this.mode === "path") this.setTime(this.samples[0].t);
+    if (this.mode === "path") this.fit();
   }
 
   setFrameMetadata(metadata) {
@@ -236,9 +251,9 @@ export class PathScene {
     });
     this.rebuildPath();
     this.clearFrames();
-    this.rig.visible = this.samples.length > 0;
-    if (this.samples.length > 0) this.setTime(this.samples[0].t);
-    this.fit();
+    this.rig.visible = this.mode === "path" && this.samples.length > 0;
+    if (this.samples.length > 0 && this.mode === "path") this.setTime(this.samples[0].t);
+    if (this.mode === "path") this.fit();
   }
 
   rebuildPath() {
@@ -312,12 +327,43 @@ export class PathScene {
       }
       this.framesGroup.add(group);
     }
-    this.framesGroup.visible = this.framesVisible;
+    this.framesGroup.visible = this.mode === "path" && this.framesVisible;
+  }
+
+  setPointCloud(data) {
+    this.clearPointCloud();
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(data.positions, 3));
+    geometry.setAttribute("color", new THREE.BufferAttribute(data.colors, 3));
+    geometry.computeBoundingBox();
+    const span = geometry.boundingBox.getSize(new THREE.Vector3()).length();
+    const material = new THREE.PointsMaterial({
+      size: THREE.MathUtils.clamp(span * 0.0025, 0.003, 0.025),
+      vertexColors: true, sizeAttenuation: true,
+    });
+    this.cloudGroup.add(new THREE.Points(geometry, material));
+    if (this.mode === "cloud") this.fit();
+  }
+
+  clearPointCloud() {
+    for (const child of [...this.cloudGroup.children]) {
+      this.cloudGroup.remove(child);
+      disposeObject(child);
+    }
+  }
+
+  setMode(mode) {
+    this.mode = mode === "cloud" ? "cloud" : "path";
+    this.pathGroup.visible = this.mode === "path";
+    this.framesGroup.visible = this.mode === "path" && this.framesVisible;
+    this.cloudGroup.visible = this.mode === "cloud";
+    this.rig.visible = this.mode === "path" && this.samples.length > 0;
+    this.fit();
   }
 
   setFramesVisible(visible) {
     this.framesVisible = visible;
-    this.framesGroup.visible = visible;
+    this.framesGroup.visible = this.mode === "path" && visible;
   }
 
   clearFrames() {
@@ -374,10 +420,15 @@ export class PathScene {
   }
 
   fit() {
-    const points = this.samples.filter((sample) => sample.stable !== false).map((sample) => sample.position);
     const box = new THREE.Box3();
-    if (points.length > 0) box.setFromPoints(points);
-    else box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(1, 1, 1));
+    const cloud = this.cloudGroup.children[0];
+    if (this.mode === "cloud" && cloud?.geometry.boundingBox) {
+      box.copy(cloud.geometry.boundingBox);
+    } else {
+      const points = this.samples.filter((sample) => sample.stable !== false).map((sample) => sample.position);
+      if (points.length > 0) box.setFromPoints(points);
+      else box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(1, 1, 1));
+    }
     const center = box.getCenter(this.fitTarget);
     const span = Math.max(box.getSize(new THREE.Vector3()).length(), 0.6);
     this.fitDistance = span * 1.35;
@@ -404,7 +455,7 @@ export class PathScene {
 
   tick() {
     if (this.disposed) return;
-    if (this.following && this.timeSource && this.samples.length > 0) {
+    if (this.mode === "path" && this.following && this.timeSource && this.samples.length > 0) {
       const angles = this.setTime(this.timeSource());
       if (angles) this.onPose?.(angles);
     }
@@ -417,6 +468,7 @@ export class PathScene {
     this.disposed = true;
     this.controls.dispose();
     this.clearFrames();
+    this.clearPointCloud();
     disposeObject(this.pathGroup);
     disposeObject(this.phone);
     this.renderer.dispose();

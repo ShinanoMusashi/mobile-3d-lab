@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+const base = process.argv[2] || fileURLToPath(new URL('../m3l_backend/static/', import.meta.url));
+const scratch = mkdtempSync(join(tmpdir(), 'm3l-scene-test-'));
+try {
+  const read = f=>readFileSync(join(base,f),'utf8');
+  writeFileSync(join(scratch,'three.mjs'),read('vendor/three.module.js'));
+  writeFileSync(join(scratch,'OrbitControls.mjs'),read('vendor/addons/controls/OrbitControls.js').replace("from 'three'", "from './three.mjs'"));
+  writeFileSync(join(scratch,'pose.mjs'),read('pose.js').replace('from "three"','from "./three.mjs"').replace("from 'three'", "from './three.mjs'"));
+  writeFileSync(join(scratch,'scene.mjs'),read('scene.js').replace('from "three"','from "./three.mjs"').replace('from "three/addons/controls/OrbitControls.js"','from "./OrbitControls.mjs"').replace('from "./pose.js"','from "./pose.mjs"'));
+  const THREE=await import(pathToFileURL(join(scratch,'three.mjs')));
+  const {PathScene}=await import(pathToFileURL(join(scratch,'scene.mjs')));
+  const scene=Object.create(PathScene.prototype);
+  scene.mode='cloud'; scene.frameMetadata=null; scene.samples=[]; scene.framesVisible=true;
+  scene.pathGroup=new THREE.Group(); scene.pathGroup.visible=false;
+  scene.framesGroup=new THREE.Group(); scene.framesGroup.visible=false;
+  scene.cloudGroup=new THREE.Group(); scene.rig=new THREE.Group(); scene.rig.visible=false;
+  scene.phone=new THREE.Group(); scene.scratchPosition=new THREE.Vector3(); scene.scratchQuaternion=new THREE.Quaternion();
+  let fits=0,timeUpdates=0; scene.fit=()=>fits++; scene.setProjectionAspect=()=>{};
+  const originalSetTime=scene.setTime;
+  scene.setTime=function(...args){timeUpdates++;return originalSetTime.apply(this,args)};
+  scene.setMotion({samples:[{t:0,position:{x:0,y:0,z:0},orientation:{pitch:0,yaw:0,roll:0}}]});
+  assert.equal(scene.rig.visible,false); assert.equal(fits,0); assert.equal(timeUpdates,0);
+  scene.setFrameMetadata({frames:[{videoTime:1,_stableTracking:true,_stableRun:0,cameraToWorld:[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]}]});
+  assert.equal(scene.rig.visible,false); assert.equal(fits,0); assert.equal(timeUpdates,0);
+  scene.setFrames([{time:1,canvas:{width:100,height:100}}]);
+  assert.equal(scene.framesGroup.visible,false); assert.equal(scene.pathGroup.visible,false); assert.equal(scene.rig.visible,false); assert.equal(fits,0);
+  scene.clearScan(); assert.equal(scene.samples.length,0); assert.equal(scene.framesGroup.children.length,0);
+  console.log('late motion/metadata/frames preserve cloud mode and do not refit');
+} finally { rmSync(scratch,{recursive:true,force:true}); }
