@@ -58,6 +58,29 @@
       border-radius: 8px;
     }
     #stats { color: var(--muted); margin: 10px 0 14px; }
+    .reconstruction {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 14px;
+      margin: 10px 0 14px;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    .reconstruction [hidden] { display: none; }
+    .reconstruction-status { flex: 1 1 260px; color: var(--muted); }
+    .reconstruction a, .reconstruction button {
+      color: var(--accent);
+      background: transparent;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 5px 10px;
+      font: inherit;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .reconstruction button:disabled { opacity: 0.5; cursor: default; }
     #viewer {
       position: relative;
       height: min(68vh, 720px);
@@ -119,6 +142,11 @@
     <section>
       <video id="video" controls playsinline></video>
       <div id="stats">选择一次扫描。</div>
+      <div class="reconstruction">
+        <div id="reconstruction-status" class="reconstruction-status" role="status" aria-live="polite">选择扫描后查看点云处理状态。</div>
+        <button id="reconstruction-start" type="button" hidden>生成点云</button>
+        <a id="reconstruction-download" hidden>下载点云 PLY</a>
+      </div>
       <div id="viewer">
         <canvas id="view"></canvas>
         <div class="legend">绿点起点，红点终点。黄线是当前相机，贴图是近似采样帧。</div>

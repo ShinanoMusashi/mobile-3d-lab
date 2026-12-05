@@ -9,3 +9,4 @@ uploads/
 outputs/
 weights/
 m3l-backend/data/
+.venv-reconstruction/

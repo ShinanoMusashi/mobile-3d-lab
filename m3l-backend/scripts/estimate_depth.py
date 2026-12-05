@@ -9,12 +9,31 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-import torch
-from transformers import AutoImageProcessor, AutoModelForDepthEstimation
 
 EXPECTED_SHA256 = 'e990eb82fbf11b05b7813261196a2b841bdcf5a05f64396724a8987fa90504a3'
 
+
+def video_orientation(track_transform):
+    """Return the display rotation and the inverse turn for raw pixel coordinates."""
+    # The affine linear part maps raw sensor pixels to display coordinates.
+    values = track_transform[:4]
+    if len(values) != 4 or any(not np.isfinite(v) or abs(v - round(v)) > 1e-5 for v in values):
+        raise ValueError('Video transform must be an orthogonal quarter turn')
+    rotations = {
+        (1, 0, 0, 1): (None, 0),
+        (0, 1, -1, 0): (Image.Transpose.ROTATE_270, 1),
+        (-1, 0, 0, -1): (Image.Transpose.ROTATE_180, 2),
+        (0, -1, 1, 0): (Image.Transpose.ROTATE_90, 3),
+    }
+    turn = tuple(round(v) for v in values)
+    if turn not in rotations:
+        raise ValueError('Video transform must be an orthogonal quarter turn')
+    return rotations[turn]
+
 def main():
+    import torch
+    from transformers import AutoImageProcessor, AutoModelForDepthEstimation
+
     ap = argparse.ArgumentParser()
     ap.add_argument('scan', type=Path)
     ap.add_argument('model', type=Path)
@@ -40,14 +59,7 @@ def main():
         raise ValueError('Multiple requested times select the same recorded frame')
     if any(f['trackingState'] != 'normal' for f in selected):
         raise ValueError('Requested frame does not have normal tracking')
-    # Affine linear portion maps raw pixel coordinates to display coordinates.
-    # np.rot90 k describes the inverse turn applied to the upright depth map.
-    turn = tuple(round(x) for x in metadata['videoTrackTransform'][:4])
-    rotations = {(1,0,0,1):(None,0), (0,1,-1,0):(Image.Transpose.ROTATE_270,1),
-                 (-1,0,0,-1):(Image.Transpose.ROTATE_180,2), (0,-1,1,0):(Image.Transpose.ROTATE_90,3)}
-    if turn not in rotations or any(abs(v-round(v)) > 1e-5 for v in metadata['videoTrackTransform'][:4]):
-        raise ValueError('Video transform must be an orthogonal quarter turn')
-    upright, inverse_k = rotations[turn]
+    upright, inverse_k = video_orientation(metadata['videoTrackTransform'])
     video = args.scan / 'video.mp4'
     probe = json.loads(subprocess.check_output(['ffprobe','-v','error','-select_streams','v:0','-show_entries',
         'stream=width,height:frame=best_effort_timestamp_time','-of','json',str(video)]))

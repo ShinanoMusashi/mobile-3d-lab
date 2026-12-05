@@ -9,11 +9,18 @@ const poseReadout = document.querySelector("#pose");
 const follow = document.querySelector("#follow");
 const showFrames = document.querySelector("#show-frames");
 const viewer = document.querySelector("#viewer");
+const reconstructionStatus = document.querySelector("#reconstruction-status");
+const reconstructionStart = document.querySelector("#reconstruction-start");
+const reconstructionDownload = document.querySelector("#reconstruction-download");
 
 const scene = new PathScene(document.querySelector("#view"));
 let selectedId = null;
 let captureToken = 0;
 let lastPosePaint = 0;
+let reconstructionToken = 0;
+let reconstructionTimer = null;
+let reconstructionScan = null;
+let scansSignature = null;
 
 scene.timeSource = () => video.currentTime || 0;
 scene.onPose = (pose) => {
@@ -35,6 +42,118 @@ document.querySelector("#reset-view").addEventListener("click", () => scene.fit(
 video.addEventListener("loadedmetadata", () => {
   if (video.videoWidth > 0) {
     scene.setProjectionAspect(video.videoWidth / video.videoHeight);
+  }
+});
+
+function reconstructionUrl(id) {
+  return `/api/scans/${encodeURIComponent(id)}/reconstruction`;
+}
+
+function resetReconstruction() {
+  reconstructionToken += 1;
+  clearTimeout(reconstructionTimer);
+  reconstructionTimer = null;
+  reconstructionScan = null;
+  reconstructionStart.hidden = true;
+  reconstructionStart.disabled = false;
+  reconstructionDownload.hidden = true;
+  reconstructionDownload.removeAttribute("href");
+}
+
+function safePointCloudUrl(value, id) {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value, window.location.origin);
+    const expected = `${reconstructionUrl(id)}/point-cloud`;
+    if (url.origin !== window.location.origin || url.pathname !== expected) return null;
+    return url.href;
+  } catch (_) {
+    return null;
+  }
+}
+
+function displayReconstruction(data, scan) {
+  reconstructionStart.hidden = true;
+  reconstructionDownload.hidden = true;
+  reconstructionDownload.removeAttribute("href");
+  const message = typeof data.message === "string" ? data.message : "";
+  if (data.status === "queued") {
+    reconstructionStatus.textContent = "点云正在排队，扫描视频仍可查看。";
+  } else if (data.status === "running") {
+    reconstructionStatus.textContent = "正在生成实验点云，可能需要一些时间。";
+  } else if (data.status === "completed") {
+    const url = safePointCloudUrl(data.pointCloudUrl, scan.id);
+    if (url) {
+      reconstructionStatus.textContent = "实验点云已生成；它尚未完成多帧精确对齐。";
+      reconstructionDownload.href = url;
+      reconstructionDownload.download = `scan-${scan.id}.ply`;
+      reconstructionDownload.hidden = false;
+    } else {
+      reconstructionStatus.textContent = "点云已生成，但下载地址不可用。";
+    }
+  } else if (data.status === "failed") {
+    reconstructionStatus.textContent = message ? `点云生成失败：${message}` : "点云生成失败。";
+    if (scan.frameMetadataUrl) {
+      reconstructionStart.textContent = "重试生成";
+      reconstructionStart.hidden = false;
+    }
+  } else if (data.status === "unavailable") {
+    reconstructionStatus.textContent = message || (scan.frameMetadataUrl
+      ? "这次扫描尚未生成点云。"
+      : "该扫描没有逐帧相机数据，无法生成点云。");
+    if (scan.frameMetadataUrl) {
+      reconstructionStart.textContent = "生成点云";
+      reconstructionStart.hidden = false;
+    }
+  } else {
+    reconstructionStatus.textContent = "无法识别点云处理状态。";
+  }
+}
+
+function beginReconstructionUpdates(scan) {
+  resetReconstruction();
+  reconstructionScan = scan;
+  reconstructionStatus.textContent = "正在查询点云处理状态…";
+  const token = reconstructionToken;
+  const update = async () => {
+    try {
+      const response = await fetch(reconstructionUrl(scan.id), { cache: "no-store" });
+      if (token !== reconstructionToken) return;
+      if (response.status === 404) {
+        reconstructionStatus.textContent = "当前服务不提供点云状态。";
+        return;
+      }
+      if (!response.ok) throw new Error("status unavailable");
+      const data = await response.json();
+      if (token !== reconstructionToken) return;
+      displayReconstruction(data, scan);
+      if (data.status === "queued" || data.status === "running") {
+        reconstructionTimer = setTimeout(update, 2000);
+      }
+    } catch (_) {
+      if (token !== reconstructionToken) return;
+      reconstructionStatus.textContent = "点云状态暂时无法查询，正在重试。";
+      reconstructionTimer = setTimeout(update, 5000);
+    }
+  };
+  void update();
+}
+
+reconstructionStart.addEventListener("click", async () => {
+  const scan = reconstructionScan;
+  if (!scan) return;
+  const token = reconstructionToken;
+  reconstructionStart.disabled = true;
+  reconstructionStatus.textContent = "正在提交点云任务…";
+  try {
+    const response = await fetch(reconstructionUrl(scan.id), { method: "POST" });
+    if (token !== reconstructionToken) return;
+    if (!response.ok && response.status !== 409) throw new Error("request failed");
+    beginReconstructionUpdates(scan);
+  } catch (_) {
+    if (token !== reconstructionToken) return;
+    reconstructionStatus.textContent = "无法提交点云任务，请稍后重试。";
+    reconstructionStart.disabled = false;
   }
 });
 
@@ -68,6 +187,7 @@ async function selectScan(scan) {
     button.classList.toggle("selected", button.dataset.id === scan.id);
   }
   const token = ++captureToken;
+  beginReconstructionUpdates(scan);
   video.src = scan.videoUrl;
   poseReadout.textContent = "";
   const motion = await fetch(scan.motionUrl).then((response) => response.json());
@@ -140,12 +260,30 @@ function renderList(scans) {
 }
 
 async function loadScans() {
-  const scans = await fetch("/api/scans").then((response) => response.json());
-  renderList(scans);
-  if (scans.length > 0) await selectScan(scans[0]);
-  else stats.textContent = "选择一次扫描。";
+  const response = await fetch("/api/scans", { cache: "no-store" });
+  if (!response.ok) throw new Error("scan list unavailable");
+  const scans = await response.json();
+  const signature = JSON.stringify(scans.map((scan) => [scan.id, scan.createdAt, scan.durationSec, scan.sampleCount]));
+  if (signature !== scansSignature) {
+    scansSignature = signature;
+    renderList(scans);
+  }
+  if (!selectedId && scans.length > 0) {
+    // selectScan starts frame loading asynchronously; status polling runs independently.
+    void selectScan(scans[0]).catch(() => { stats.textContent = "扫描数据加载失败。"; });
+  } else if (scans.length === 0) {
+    stats.textContent = "选择一次扫描。";
+  }
 }
 
-loadScans().catch(() => {
-  stats.textContent = "扫描列表加载失败。";
-});
+async function refreshScans() {
+  try {
+    await loadScans();
+  } catch (_) {
+    if (!selectedId) stats.textContent = "扫描列表加载失败。";
+  } finally {
+    setTimeout(refreshScans, 10000);
+  }
+}
+
+void refreshScans();

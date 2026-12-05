@@ -57,6 +57,9 @@ class ScanStore:
         path = self._folder(scan_id) / "frame_metadata.json"
         return path if path.is_file() else None
 
+    def scan_dir(self, scan_id: str) -> Path:
+        return self._folder(scan_id)
+
     def _folder(self, scan_id: str) -> Path:
         try:
             parsed = uuid.UUID(scan_id)

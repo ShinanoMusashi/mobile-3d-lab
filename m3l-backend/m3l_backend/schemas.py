@@ -78,6 +78,12 @@ class FrameMetadata(BaseModel):
         return self
 
 
+class ReconstructionStatus(BaseModel):
+    status: Literal["queued", "running", "completed", "failed", "unavailable"]
+    message: str
+    pointCloudUrl: str | None = None
+
+
 class ScanSummary(BaseModel):
     id: str
     createdAt: datetime
