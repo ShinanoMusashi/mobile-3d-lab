@@ -45,3 +45,26 @@ python research/trajectory-evidence/evidence.py --out /path/to/new/evidence
 `all_heldout.py` will decode two additional frames into its new output directory. `assess.py` records uncertainty and the original geometry gate; `evidence.py` records continuous residuals for **all surviving tracks**, including old gate failures. Both produce scene-derived images and JSON; do not publish them without reviewing content. The masks only cover manually selected object parts in one frame, not a verified full object mask across the video.
 
 Smoke tests: `python research/trajectory-evidence/assess.py --test` and `python research/trajectory-evidence/evidence.py --test`. These synthetic tests check basic classification and color-scale behavior; they do not validate matching accuracy or generalization.
+
+## Disjoint-time regional scale experiment / 跨时段局部尺度试验
+
+`disjoint_regions.py` is a **scene-specific offline experiment**, not object detection, calibrated depth, dense point-cloud correction, or a general-purpose reconstruction method. It fits separate positive ratios for the hand-selected cap, label, and shoulder regions using frames 678–718, freezes them, and evaluates independently seeded tracks from 758–837. Its three-pixel geometry gate is exploratory; points near the earlier two-pixel boundary are not automatically discarded. The evaluate ROI is a convex hull of prior tracked endpoint candidates, so ROI selection was informed by this same video. Both windows share the same scene, camera poses and texture; none is independent ground truth, and matching, reflection, occlusion, and pose errors remain possible. No paper/marker geometry is used for fitting. Insufficient regions remain unknown. Figures and reports are private scene-derived artifacts and should not be committed.
+
+这是针对单次扫描的离线试验，不是自动识别或通用深度校正，也不会生成或修改稠密点云。拟合窗口 678–718 与评估窗口 758–837 不重叠，但使用同一视频和手机位姿；评估区域由先前轨迹端点确定，因此不是盲测。标记纸未参与拟合；不足的区域标为未知。参数化路径不意味着算法适用于任意视频。
+
+In the original exploratory run, cap and label held-out median reprojection discrepancies were about 127.3→15.4 px and 93.4→14.0 px (raw→their own trained region scale), compared against the same-window pose-based triangulation. Shoulder had no usable evaluation candidates. These are **relative consistency comparisons**, not real-world accuracy or validated bottle height; the camera pose and intrinsics are shared. Repeated text, near-neighbor correlation, symmetric cap, and specular/occlusion issues are not fully resolved. The earlier background baseline was estimated from another frame in the same recording and must not be treated as a new-frame estimate.
+
+Example commands require numpy, OpenCV, ffmpeg/ffprobe, metadata/video with aligned frame indices/PTS, the three earlier track JSON files, and separate unrotated **axial** depth arrays for frames 678 and 758. The latter are generated externally with the backend depth model. For this original scan, frame 758 has recorded video time 14.653333 seconds; confirm exact PTS on any data. Output directories must not exist, must be outside input directories, and contain privacy-sensitive images:
+
+```sh
+python research/trajectory-evidence/disjoint_regions.py --test
+python research/trajectory-evidence/disjoint_regions.py train \
+  --scan-dir /path/to/private/scan --tracks-dir /path/to/private/tracks \
+  --depth-file /path/to/private/depth_frame_678.npy --output-dir /path/to/new/fit
+python research/trajectory-evidence/disjoint_regions.py evaluate \
+  --scan-dir /path/to/private/scan --tracks-dir /path/to/private/tracks \
+  --depth-file /path/to/private/depth_frame_758.npy --train-report /path/to/new/fit/train.json \
+  --background-scale 0.4916 --output-dir /path/to/new/evaluation
+```
+
+The example baseline of `0.4916` was frozen from the original scene, **not a universal constant**. The test checks synthetic projection and axial-depth arithmetic only; it does not establish trajectory truth, dense bottle shape, or generalization. Each run validates PTS, frame count, tracking state, and camera transform, and refuses to overwrite an output directory.
