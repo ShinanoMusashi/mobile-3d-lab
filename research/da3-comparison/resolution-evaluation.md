@@ -46,3 +46,11 @@ python research/da3-comparison/compare_resolutions.py \
 ```
 
 The example center is specific to 77b9. Different output sampling densities produce different point counts and can make plots look denser; density is not an accuracy measure. Both views use the same cubic crop, axes and camera poses; overlapping points are overdrawn. `cd research/da3-comparison && PYTHONPATH=/path/to/repo/m3l-backend python -m unittest -q test_compare_resolutions` tests core camera geometry.
+
+## Adding a lower-angle frame and a rough height reference
+
+At resolution 504, adding frame 837 to input frames 678/718/758 changed the cap held-out median/P90 from 2.72/7.92 px to 1.66/6.06 px (26 tracks, 52 shared observations). The label changed from 4.99/27.02 to 4.84/26.32 px (35 tracks, 70 observations). Frames 748/828 remained held out; these are correlated same-video checks, not physical truth. The four-view inference took approximately 37 s on the same CPU setup.
+
+The user independently measured bottle height as 21 cm. In frame 758, manually selected cap patch `[1060,680,1120,740]` and support patches on the nearby paper `[600,680,645,740]` and carpet `[300,680,350,740]` were compared by subtracting their median ARKit world-Y coordinates. The paper patch gives 4.0/18.3/18.8 cm, and the carpet patch gives 6.6/21.2/21.1 cm for 280-three-view / 504-three-view / 504-four-view respectively. These are **rough proxies, not measured reconstruction height**: the exact cap top and bottle base are not segmented, the support patches are spatially separated and not fitted to a common verified plane, and calibration/pose/depth may be biased. Difference between support patches is a sensitivity check, not an uncertainty interval. The 21 cm value was never used to fit depth, choose the model output, or rescale point clouds.
+
+`height_proxy.py` saves the selected regions on the original frame and the numerical report without overwriting inputs. `compare_frame_sets.py` plots and saves 3- vs 4-frame clouds using a common world crop; their point counts differ, so density alone is not a quality metric. Test these with `python -m unittest -q test_height_proxy test_compare_frame_sets` in the DA3 environment with the backend on `PYTHONPATH`.
