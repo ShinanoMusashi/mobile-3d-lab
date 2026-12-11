@@ -31,3 +31,18 @@ HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OMP_NUM_THREADS=2 python research/da3-co
 Inputs must be from the same scan and frame, with video PTS matching metadata. The script checks pose convention, video/metadata times, image size, and input/extra-view separation. Its intrinsics check refuses unhandled cropping, but does not establish that the camera calibration, pose, or NPY origin are correct. When reproducing on another scan, obtain a matching DA2 depth and a new trajectory diagnostic with extra views outside the DA3 inputs; this example's frame indices are scene-specific.
 
 Test spatial split and geometry: `cd research/local-depth-evidence && python -m unittest -q test_trajectory_calibration`.
+
+## Same-frame point-cloud comparison
+
+`pointcloud_comparison.py` reads the DA3 output NPZ from `compare.py`, three matching DA2 raw-sensor depth arrays, and the scan. It exports separate RGB PLYs and fixed-world-axis X/Y and X/Z plots, with the same input frames, camera poses, 280×210 sampled pixels, world axes and crop. It validates output intrinsics and extrinsics against metadata. Neither cloud applies point registration, learned masks, smoothing, or scale fitting by this script. DA3 uses its pose-aligned output; DA2 uses its original metric predictions. View plots are orthographic projections with overdraw, not surface reconstructions. Color-by-frame plots use red/green/blue for input order.
+
+For 77b9 we used DA2 frames 678, 718, 758 and DA3 NPZ containing those same frames, common crop center `(0.52, -0.40, 0.06)` in ARKit world meters, and 2.7 m / 0.8 m cubes. Both clouds contain 176,400 valid sampled points before plotting. The overview cube shows 161,187 DA2 and 176,400 DA3 points. The 0.8 m cube contains no DA2 points, so an empty DA2 panel is expected and reflects this fixed world crop, not an absence of DA2 output. The crop center was chosen using existing cap/label tracks; it is not independent ground truth. Individual scene detail, physical dimensions, and accuracy remain unvalidated. Input depth arrays must be manually matched to the correct video frame; the script cannot establish their provenance.
+
+```sh
+PYTHONPATH=/path/to/repo/m3l-backend python research/da3-comparison/pointcloud_comparison.py \
+  --scan-dir /path/to/scan --da3-npz /path/to/new/da3-depth.npz \
+  --da2-depth /path/to/frame-678.npy /path/to/frame-718.npy /path/to/frame-758.npy \
+  --center 0.52 -0.40 0.06 --out /path/to/new/point-cloud-output
+```
+
+`center` is scene-specific. Tests: `cd research/da3-comparison && PYTHONPATH=/path/to/repo/m3l-backend python -m unittest -q test_pointcloud_comparison`.
