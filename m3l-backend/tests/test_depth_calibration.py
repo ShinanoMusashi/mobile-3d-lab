@@ -1,4 +1,4 @@
-"""Tests for optional experimental calibration; no scan, video or model needed."""
+"""可选实验标定的测试；不需要扫描、视频或模型。"""
 import importlib.util
 from pathlib import Path
 
@@ -14,8 +14,8 @@ spec.loader.exec_module(calibration)
 
 
 def test_scale_fit_resists_a_minority_of_incorrect_matches():
-    # With displacement -0.1 m and predicted vector 0.2 m, scale 0.5 aligns
-    # each inlier; 4 of 25 feature correspondences are intentionally wrong.
+    # 位移 -0.1 米、预测向量 0.2 米时，尺度 0.5 能对齐每个内点；
+    # 25 个特征对应里有意放了 4 个错误匹配。
     pair = {
         "mask": np.ones(25, dtype=bool),
         "camera_delta": np.array([-0.1, 0.0, 0.0]),
@@ -33,7 +33,7 @@ def test_scale_fit_resists_a_minority_of_incorrect_matches():
 def test_frame_selection_rejects_train_validation_overlap():
     frames = [{"videoTime": i * 0.1, "trackingState": "normal"} for i in range(10)]
 
-    # 0.2 and 0.201 seconds resolve to the same source frame.
+    # 0.2 秒和 0.201 秒会落到同一源帧。
     with pytest.raises(ValueError, match="four distinct"):
         calibration.nearest_frames(frames, [0.1, 0.2, 0.201, 0.3])
 

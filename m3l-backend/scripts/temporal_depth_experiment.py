@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Offline anchored temporal depth-scale experiment; no backend integration.
+"""离线、带锚点的时序深度尺度实验；不接入后端。
 
-Uses existing normal-tracking frame/depth files. First scale must come from an
-external reference. SIFT + ratio/RANSAC + ARKit geometry produce static
-correspondences. A reserved per-frame ROI is NEVER used to estimate scales.
-This is an exploratory uniform-scale hypothesis, not accuracy or a measurement.
+使用已有的正常追踪帧和深度文件。第一帧尺度必须来自外部参考。
+SIFT、比值检验、RANSAC 和 ARKit 几何给出静态对应点。
+预留的逐帧感兴趣区域绝不用于估计尺度。
+这是对统一尺度假设的探索，不是精度或测量结果。
 """
 
 import argparse
@@ -27,11 +27,11 @@ def estimate_scale(
     max_step=0.4,
     max_relative_mad=0.15,
 ):
-    """Estimate next positive scale using 3D residuals and prior scale.
+    """用三维残差和上一帧尺度估计下一个正尺度。
 
-    For each point, minimize ||delta + s2*v2 - previous*v1|| in s2; use a
-    robust median, reject inconsistent observations and limit relative changes.
-    Inputs are unscaled world-frame ray vectors, camera translation in metres.
+    对每个点，在 s2 上最小化 ||delta + s2*v2 - previous*v1||；取稳健中位数，
+    丢掉不一致的观测，并限制相对变化。输入是未缩放的世界坐标射线向量，
+    相机平移单位为米。
     """
     if not (
         np.isfinite(previous)
@@ -59,7 +59,7 @@ def estimate_scale(
     proposed = float(
         np.clip(median, previous * (1 - max_step), previous * (1 + max_step))
     )
-    # Interpolate in log space to keep multiplicative scales positive.
+    # 在对数空间插值，保证乘性尺度始终为正。
     updated = float(
         np.exp((1 - smoothing) * np.log(previous) + smoothing * np.log(proposed))
     )
@@ -76,13 +76,14 @@ def estimate_scale(
 
 
 def inside(xy, box, size):
-    """Box [xmin,ymin,xmax,ymax] normalized in raw, unrotated image coordinates."""
+    """判断点是否落在框 [xmin, ymin, xmax, ymax] 内；坐标按未旋转的原始图像归一化。"""
     x = xy[:, 0] / size[0]
     y = xy[:, 1] / size[1]
     return (x >= box[0]) & (x <= box[2]) & (y >= box[1]) & (y <= box[3])
 
 
 def vectors(pair, frames, roots, shape):
+    """把匹配点的深度反投影成未缩放的世界坐标射线向量。"""
     result = []
     for xy, K, T, frame in (
         (pair["xy1"], pair["K1"], pair["T1"], frames[0]),
@@ -104,11 +105,13 @@ def vectors(pair, frames, roots, shape):
 
 
 def residual(v1, v2, delta, s1, s2, mask):
+    """返回给定前后尺度下，对应点三维距离的中位数和 90 分位。"""
     x = np.linalg.norm(delta + s2 * v2[mask] - s1 * v1[mask], axis=1)
     return [float(x) for x in np.quantile(x, [0.5, 0.9])]
 
 
 def run(scan, result, anchor, out, boxes, smoothing):
+    """沿相邻帧顺序更新尺度，预留区域只用于检验，不参与拟合。"""
     if not np.isfinite(anchor) or not 0.05 <= anchor <= 3:
         raise ValueError("Anchor must be positive and within [0.05, 3]")
     meta = json.loads((scan / "frame_metadata.json").read_text())
@@ -229,7 +232,7 @@ def run(scan, result, anchor, out, boxes, smoothing):
     feats = [sift.detectAndCompute(im, None) for im in images]
     scales = [anchor]
     pairs = []
-    # Explicit reserved ROIs, not the legacy left/right split, define the fit.
+    # 拟合范围由显式预留的感兴趣区域决定，不再使用旧的左右对半划分。
     cal.TRAIN_X_MAX = 1.1
     for i in range(len(frames) - 1):
         entry = {"times": times[i : i + 2]}
@@ -302,7 +305,7 @@ def run(scan, result, anchor, out, boxes, smoothing):
                     ).tolist(),
                 }
         except (ValueError, cv2.error, np.linalg.LinAlgError) as e:
-            # A failed update is unknown, never an implicitly accepted fixed scale.
+            # 更新失败就是未知，不能暗中接受一个固定尺度。
             if len(scales) == i + 1:
                 scales.append(None)
             else:

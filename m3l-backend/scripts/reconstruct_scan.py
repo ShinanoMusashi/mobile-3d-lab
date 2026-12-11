@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Create an experimental point-cloud overlay from a recorded iOS scan.
+"""从已录制的 iOS 扫描生成实验性点云叠加。
 
-This is not registration, denoising, surface reconstruction or a mesh. Input
-scan and model are read-only. All inference is local, and the result directory
-is only published after both stages succeed. No experimental scale is applied.
+这不是配准、去噪、表面重建或网格。扫描和模型只读。全部推理在本地完成，
+两个阶段都成功后才发布结果目录。不应用任何实验性尺度校正。
 """
 import argparse
 import json
@@ -15,16 +14,16 @@ import subprocess
 import sys
 import tempfile
 
-MAX_FRAME_GAP = 0.1
-MIN_STABLE_SECONDS = 1.0
-MIN_FRAME_GAP = 0.5
-MIN_TRANSLATION_METERS = 0.03
+MAX_FRAME_GAP = 0.1  # 相邻正常帧超过该间隔就另起一段追踪
+MIN_STABLE_SECONDS = 1.0  # 一段连续正常追踪至少要这么长，开头这段时间用于稳定
+MIN_FRAME_GAP = 0.5  # 入选帧之间的最短时间间隔
+MIN_TRANSLATION_METERS = 0.03  # 入选帧之间相机至少平移这么远
 MAX_FRAMES = 5
 MIN_FRAMES = 3
 
 
 def position(frame):
-    """Read translation from a finite camera-to-world matrix."""
+    """从有限的相机到世界矩阵里取出平移，矩阵无效时返回 None。"""
     matrix = frame.get('cameraToWorld')
     if not isinstance(matrix, list) or len(matrix) != 4:
         return None
@@ -40,12 +39,11 @@ def position(frame):
 
 
 def select_frames(metadata):
-    """Select up to five time-spread frames with normal, continuous tracking.
+    """从连续、正常的追踪里选出最多五帧，并尽量在时间上铺开。
 
-    A normal run must be at least one second long; its first second is used for
-    settling. Each selected frame must be separated from its predecessor in
-    time and by at least 3cm camera translation. These are experimental
-    heuristics, not guarantees of sharp images, overlap or accurate tracking.
+    一段正常追踪至少要有一秒，开头一秒用于等待稳定。每一帧相对前一帧
+    都要隔开一段时间，并且相机至少平移 3 厘米。这些是实验性启发式规则，
+    不能保证画面清晰、有重叠或追踪准确。
     """
     required = (1, 'arkit-world-y-up-meters', 'captured-image-pixels', 'row-major')
     actual = tuple(metadata.get(k) for k in
@@ -85,8 +83,7 @@ def select_frames(metadata):
     candidates = [frame for frame in run if frame['videoTime'] >= start]
     if not candidates:
         raise ValueError('正常追踪的有效时长不足；请重新扫描')
-    # Downsample candidates by time: nearest-to-target selection below avoids
-    # quadratic work on long high-frame-rate recordings.
+    # 先按时间抽稀候选帧。后面按目标时刻就近选取，避免长视频高帧率时变成平方级计算。
     sparse = [candidates[0]]
     for frame in candidates[1:]:
         if frame['videoTime'] - sparse[-1]['videoTime'] >= 0.1 - 1e-6:
@@ -121,11 +118,12 @@ def run_stage(command, label):
                                                         'TRANSFORMERS_OFFLINE': '1'})
     if result.returncode:
         detail = result.stderr.strip() or result.stdout.strip()
-        # Avoid shipping traceback and local paths to an API client.
+        # 只把末尾一段错误信息交给 API 客户端，避免带上完整堆栈和本地路径。
         raise RuntimeError(f'{label}失败：{detail[-1200:]}' if detail else f'{label}失败')
 
 
 def reconstruct(scan, output, model, device='cpu'):
+    """先选帧并估计深度，再生成点云；两步都成功后才把临时目录改名为正式输出。"""
     scan = scan.resolve()
     output = output.resolve()
     model = model.resolve()
@@ -160,7 +158,7 @@ def reconstruct(scan, output, model, device='cpu'):
         if not ply.is_file() or ply.stat().st_size == 0 or not manifest_path.is_file():
             raise RuntimeError('生成结果不完整')
         manifest = json.loads(manifest_path.read_text())
-        # Preserve the computed depth arrays with their PLY; remove temporary paths.
+        # 把算好的深度数组和 PLY 放在一起，并去掉临时目录路径。
         shutil.move(str(depths), str(cloud / 'depth'))
         for frame in manifest['frameResults']:
             frame['depthFile'] = 'depth/' + Path(frame['depthFile']).name

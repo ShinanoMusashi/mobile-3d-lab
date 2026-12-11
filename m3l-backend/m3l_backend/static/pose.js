@@ -1,7 +1,7 @@
 import * as THREE from "three";
 
-// Stored pitch, yaw, and roll are the YXZ Euler angles of the camera pose.
-// That matches the Android quaternion conversion and ARKit's eulerAngles.
+// 存下来的 pitch、yaw、roll 是相机位姿的 YXZ 欧拉角。
+// 这与 Android 的四元数转换以及 ARKit 的 eulerAngles 一致。
 export function quaternionFromOrientation(orientation) {
   const euler = new THREE.Euler(0, 0, 0, "YXZ");
   if (orientation) {
@@ -17,7 +17,7 @@ export function samplesWithPosition(motion) {
     .sort((a, b) => a.t - b.t);
 }
 
-/** Positions and quaternions computed once, with flips removed so slerp stays continuous. */
+/** 预先算好位置和四元数，并去掉符号翻转，让 slerp 保持连续。 */
 export function preparePoses(samples) {
   const prepared = [];
   for (const sample of samples) {
@@ -98,7 +98,7 @@ export function frameTimes(samples, count = 12) {
   return times;
 }
 
-/** Keep only continuous normal tracking runs lasting at least one second. */
+/** 只保留持续至少一秒的连续正常追踪段。 */
 export function markStableFrames(frames) {
   const maxGap = 0.1;
   let run = [];

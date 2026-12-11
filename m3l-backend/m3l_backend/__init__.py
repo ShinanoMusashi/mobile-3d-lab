@@ -1,1 +1,1 @@
-"""Preliminary scan upload API."""
+"""初步的扫描上传 API。"""

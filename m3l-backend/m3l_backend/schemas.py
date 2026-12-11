@@ -1,3 +1,4 @@
+"""扫描上传与重建接口使用的数据结构。"""
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -5,18 +6,21 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class Vec3(BaseModel):
+    """三维向量。位置为米，角速度和加速度的单位由采集端约定。"""
     x: float
     y: float
     z: float
 
 
 class Orientation(BaseModel):
+    """相机姿态的 YXZ 欧拉角，单位为弧度。"""
     pitch: float
     yaw: float
     roll: float
 
 
 class MotionSample(BaseModel):
+    """某一时刻的运动样本；传感器缺测时对应字段可为空。"""
     t: float = Field(ge=0)
     position: Vec3 | None = None
     orientation: Orientation | None = None
@@ -33,6 +37,7 @@ WorldCoordinateSystem = Literal[
 
 
 class MotionClip(BaseModel):
+    """一次扫描期间连续采集的运动片段。"""
     startedAt: datetime
     endedAt: datetime
     coordinateSystem: WorldCoordinateSystem = "arkit-world-y-up-meters"
@@ -51,6 +56,7 @@ Row4 = Annotated[list[FiniteFloat], Field(min_length=4, max_length=4)]
 
 
 class RecordedFrame(BaseModel):
+    """单帧原始图像坐标下的相机内参、位姿和追踪状态。"""
     timestamp: FiniteFloat = Field(ge=0)
     videoTime: FiniteFloat = Field(ge=0)
     imageWidth: int = Field(gt=0)
@@ -62,7 +68,7 @@ class RecordedFrame(BaseModel):
 
 
 class FrameMetadata(BaseModel):
-    """Per-frame camera data in raw image coordinates, matched to encoded video PTS."""
+    """逐帧相机数据，使用原始图像坐标，并与编码视频的 PTS 对齐。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -82,12 +88,14 @@ class FrameMetadata(BaseModel):
 
 
 class ReconstructionStatus(BaseModel):
+    """一次点云重建任务的状态。完成后才带有点云下载地址。"""
     status: Literal["queued", "running", "completed", "failed", "unavailable"]
     message: str
     pointCloudUrl: str | None = None
 
 
 class ScanSummary(BaseModel):
+    """扫描列表和详情接口返回的摘要。"""
     id: str
     createdAt: datetime
     durationSec: float
@@ -98,6 +106,7 @@ class ScanSummary(BaseModel):
 
 
 def clip_duration_sec(clip: MotionClip) -> float:
+    """优先用样本时间跨度；样本时间全为 0 时退回起止时刻之差。"""
     span = max(sample.t for sample in clip.samples)
     if span > 0:
         return span

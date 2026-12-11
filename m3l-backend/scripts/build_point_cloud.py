@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Back-project selected RGB/depth frames using recorded ARKit or ARCore camera poses.
+"""用记录下来的 ARKit 或 ARCore 相机位姿，把选定的 RGB/深度帧反投影成点云。
 
-Inputs are experimental: each .npy must be a 2-D, original-sensor-orientation,
-full-resolution array of *axial Z depth* in metres. Estimated metric scale and
-the model's depth convention are assumptions, not validated measurements. The
-combined PLY is an overlay of points, not a registered or fused reconstruction.
+输入仍是实验性的：每个 .npy 必须是原始传感器朝向、全分辨率的二维光轴 Z 深度，
+单位为米。估计出的米制尺度和模型的深度约定都只是假设，不是已验证的测量。
+合并后的 PLY 是多帧点的叠加，不是配准或融合后的重建。
 """
 import argparse
 import json
@@ -17,6 +16,7 @@ import numpy as np
 
 
 def validate_frame(frame, width, height):
+    """确认该帧追踪正常，且内参、位姿是可用的刚体变换。"""
     if frame.get("trackingState") != "normal":
         raise ValueError(f"frame {frame['videoTime']} does not have normal tracking")
     if (frame["imageWidth"], frame["imageHeight"]) != (width, height):
@@ -36,7 +36,7 @@ def validate_frame(frame, width, height):
 
 
 def project(rgb, depth, k, pose, stride, min_depth, max_depth):
-    """Apply inverse K, CV-to-AR axes (x,-y,-z), then cameraToWorld."""
+    """先乘内参逆矩阵，再把 OpenCV 坐标轴换成 AR 的 (x, -y, -z)，最后乘 cameraToWorld。"""
     height, width = rgb.shape[:2]
     if rgb.shape != (height, width, 3) or depth.shape != (height, width):
         raise ValueError("depth must match raw RGB dimensions exactly")
@@ -50,6 +50,7 @@ def project(rgb, depth, k, pose, stride, min_depth, max_depth):
     if not np.allclose(rays[2], 1, atol=1e-5):
         raise ValueError("unsupported intrinsics: rays do not have unit optical depth")
     camera_points = rays * z[valid]
+    # OpenCV 视线沿 +Z、Y 向下；ARKit/ARCore 沿 -Z、Y 向上。
     camera_points[1:] *= -1
     world = pose[:3, :3] @ camera_points + pose[:3, 3:4]
     colors = rgb[::stride, ::stride][valid]
@@ -57,6 +58,7 @@ def project(rgb, depth, k, pose, stride, min_depth, max_depth):
 
 
 def write_ply(path, points, colors):
+    """写出小端二进制 PLY：每个顶点 3 个 float 坐标加 3 个 uchar 颜色，共 15 字节。"""
     vertices = np.empty(len(points), dtype=[("x", "<f4"), ("y", "<f4"), ("z", "<f4"),
                                            ("red", "u1"), ("green", "u1"), ("blue", "u1")])
     vertices["x"], vertices["y"], vertices["z"] = points.T
@@ -71,13 +73,13 @@ def write_ply(path, points, colors):
 
 
 def write_diagnostic(path, point_sets):
-    """Produce a two-view diagram in frame colors; requires optional OpenCV."""
+    """画一张俯视/侧视对照图，颜色表示帧序号；需要可选的 OpenCV。"""
     try:
         import cv2
     except ImportError:
         return False
     palette = [(220, 80, 50), (70, 160, 255), (75, 200, 115), (220, 120, 210),
-               (200, 200, 75), (105, 135, 255)]  # BGR
+               (200, 200, 75), (105, 135, 255)]  # BGR 颜色，OpenCV 按蓝绿红存储
     canvas = np.full((540, 1100, 3), 22, dtype=np.uint8)
     data = np.concatenate(point_sets)
     for panel, (horizontal, vertical, title) in enumerate(((0, 2, "TOP: X / Z"), (0, 1, "SIDE: X / Y"))):
@@ -152,7 +154,7 @@ def run(scan_dir, output_dir, requested, stride, min_depth, max_depth):
     if pixels.size != len(selected) * width * height * 3:
         raise ValueError("decoded RGB frame count or dimensions do not match")
     images = pixels.reshape((len(selected), height, width, 3))
-    # Prepare all results before creating output, so invalid inputs leave no partial files.
+    # 先算完全部结果再创建输出目录，输入无效时不留下半成品文件。
     point_sets, color_sets, report_frames = [], [], []
     for image, (index, requested_time, depth_path, frame, k, pose, depth) in zip(images, selected):
         points, colors, valid_depth = project(image, depth, k, pose, stride, min_depth, max_depth)

@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Measure agreement of adjacent frames in an existing reconstruction.
+"""测量已有重建结果里相邻帧的吻合程度。
 
-No output or input files are modified.  By default, only raw estimated depth
-is evaluated; --scale compares an explicitly supplied experimental scale.  The
-result measures agreement of selected matches, not true geometric accuracy.
+不修改任何输入或输出文件。默认只评估原始估计深度；--scale 用来对比
+显式给出的实验尺度。结果衡量的是入选匹配的吻合程度，不是真实几何精度。
 """
 import argparse
 import json
@@ -27,6 +26,7 @@ def validate_scale(value):
 
 
 def resolve_depth(result_dir, frame):
+    """只接受结果目录内部、且文件名与视频时间一致的深度数组。"""
     relative = frame.get('depthFile')
     if not isinstance(relative, str) or not relative:
         raise ValueError('Result manifest is missing a depth file path')
@@ -41,6 +41,7 @@ def resolve_depth(result_dir, frame):
 
 
 def pair_metrics(pair, width, height, scale=None):
+    """汇总一对相邻帧的匹配数量、极线误差，以及可选实验尺度下的距离。"""
     mask = pair['mask']
     n = int(np.count_nonzero(mask))
     result = {
@@ -139,7 +140,7 @@ def diagnose(scan, result_dir, scale=None):
             'Experimental scale is not fitted by this tool and is never applied to output or input files.',
         ],
     }
-    # Reuse the geometry and depth filters without excluding either sensor half.
+    # 复用几何和深度筛选，但不排除传感器左右任一半。
     old_x_max = cal.TRAIN_X_MAX
     cal.TRAIN_X_MAX = 1.1
     try:

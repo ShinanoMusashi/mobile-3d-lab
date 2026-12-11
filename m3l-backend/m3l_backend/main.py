@@ -1,3 +1,4 @@
+"""扫描上传、预览和后台重建的 HTTP 接口。"""
 import mimetypes
 import logging
 from contextlib import asynccontextmanager
@@ -14,20 +15,24 @@ from m3l_backend.store import ScanStore
 
 PREVIEW_PATH = Path(__file__).with_name("preview.html")
 STATIC_DIR = Path(__file__).with_name("static")
+# 浏览器应按 JavaScript 加载静态 .js，而不是默认的纯文本。
 mimetypes.add_type("text/javascript", ".js")
 logger = logging.getLogger(__name__)
 
 
 def default_data_dir() -> Path:
+    """扫描数据默认放在后端目录下的 data/scans。"""
     return Path(__file__).resolve().parent.parent / "data" / "scans"
 
 
 def create_app(data_dir: Path | None = None, reconstruction_runner: ReconstructionRunner | None = None) -> FastAPI:
+    """组装存储、单线程重建队列和全部扫描接口。"""
     store = ScanStore(data_dir or default_data_dir())
     reconstruction = ReconstructionManager(store, runner=reconstruction_runner)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        # 启动时把上次中断的任务标成失败；关闭时等当前子进程结束。
         reconstruction.recover_interrupted()
         try:
             yield
@@ -78,8 +83,7 @@ def create_app(data_dir: Path | None = None, reconstruction_runner: Reconstructi
             try:
                 reconstruction.submit(summary.id)
             except Exception:
-                # Upload has already succeeded; never turn it into a duplicate
-                # recording if scheduling fails. Preserve an actionable state.
+                # 上传已经成功。调度失败时不能当成又录了一次，只保留可重试的失败状态。
                 logger.exception("Could not schedule scan reconstruction")
                 try:
                     reconstruction._write(summary.id, ReconstructionStatus(

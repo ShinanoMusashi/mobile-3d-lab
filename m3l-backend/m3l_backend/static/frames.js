@@ -37,7 +37,7 @@ function paint(video) {
   return canvas;
 }
 
-/** Seek a hidden copy of the scan video and copy frames onto canvases. */
+/** 在隐藏的扫描视频副本上寻址，并把画面画到画布上。 */
 export async function captureFrames(url, times, { onProgress, cancelled } = {}) {
   const video = document.createElement("video");
   video.muted = true;

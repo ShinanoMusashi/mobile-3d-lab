@@ -1,3 +1,4 @@
+"""时序深度尺度实验的单元测试，使用合成射线，不读真实扫描。"""
 import sys
 import unittest
 from pathlib import Path

@@ -1,4 +1,4 @@
-"""Tests for offline scan reconstruction selection and result publication."""
+"""离线扫描重建的选帧和结果发布测试。"""
 import importlib.util
 import json
 from pathlib import Path

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Check two captured frames against their recorded camera poses; this does not test metric scale.
+"""用两帧已采集画面核对记录下来的相机位姿；这不检验米制尺度。
 
-Requires Python with numpy and opencv-python, plus ffmpeg and ffprobe on PATH.
-Example:
+需要带 numpy 和 opencv-python 的 Python，以及 PATH 上的 ffmpeg 和 ffprobe。
+示例：
     python m3l_geometry_check.py /path/to/scan 20.005 22.007
 
-Video pixels are decoded without applying the MP4 track transform. Metadata PTS
-are compared to ffprobe presentation timestamps before extracting frames.
+视频像素按未应用 MP4 轨道变换的方式解码。抽出画面之前，先把元数据 PTS
+和 ffprobe 的显示时间戳对齐。
 """
 import argparse
 import json
@@ -71,7 +71,7 @@ def main():
     if pixels.size != 2 * w * h:
         fail(f'expected two {w}x{h} decoded frames, received {pixels.size} bytes')
     images = pixels.reshape(2, h, w)
-    # Resize for speed and apply the same scale to both camera matrices.
+    # 为了加快特征匹配而缩小画面，两套相机矩阵使用同一个缩放。
     scale = min(1.0, 1280 / w)
     size = (round(w * scale), round(h * scale))
     sx, sy = size[0] / w, size[1] / h
@@ -94,7 +94,7 @@ def main():
     scale_matrix = np.diag([sx, sy, 1.0])
     K1, K2 = [scale_matrix @ np.asarray(f['intrinsics'], dtype=float) for f in selected]
     T1, T2 = [np.asarray(f['cameraToWorld'], dtype=float) for f in selected]
-    # OpenCV looks along +Z with Y down. ARKit and ARCore cameras look along -Z with Y up.
+    # OpenCV 视线沿 +Z、Y 向下。ARKit 和 ARCore 沿 -Z、Y 向上。
     Q = np.diag([1.0, -1.0, -1.0])
     R = Q @ T2[:3, :3].T @ T1[:3, :3] @ Q
     t = Q @ T2[:3, :3].T @ (T1[:3, 3] - T2[:3, 3])

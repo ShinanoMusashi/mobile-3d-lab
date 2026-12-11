@@ -59,7 +59,7 @@ function projectedPlane(canvas, distance) {
   return { plane, aspect };
 }
 
-// Back-project raw sensor pixels into ARKit's camera frame, whose viewing axis is -Z.
+// 把原始传感器像素反投影到 ARKit 相机坐标系，其视线沿 -Z。
 function calibratedCorners(frame, distance) {
   const [[fx, , cx], [, fy, cy]] = frame.intrinsics;
   const { imageWidth: w, imageHeight: h } = frame;
@@ -90,7 +90,7 @@ function calibratedPlane(canvas, frame, trackTransform, distance) {
   const aspect = canvas.width / canvas.height;
   const aspectError = (x) => Math.abs(Math.log(aspect / x));
   if (aspectError(frame.imageWidth / frame.imageHeight) + 0.03 < aspectError(predictedWidth / predictedHeight)) {
-    // Some decoders expose unrotated raw pixels; preserve their mapping.
+    // 有的解码器给出的是未旋转的原始像素，此时保持原来的对应关系。
     displayPixels = pixels;
   }
   const xs = displayPixels.map((p) => p[0]);
@@ -98,7 +98,7 @@ function calibratedPlane(canvas, frame, trackTransform, distance) {
   const minX = Math.min(...xs), minY = Math.min(...ys);
   const width = Math.max(...xs) - minX, height = Math.max(...ys) - minY;
   if (!(width > 0 && height > 0)) throw new Error("无效视频变换");
-  // drawImage(video) uses the browser's displayed (track-rotated) video orientation.
+  // drawImage(video) 使用浏览器显示的、已按轨道旋转过的视频朝向。
   const uvs = displayPixels.flatMap(([x, y]) => [(x-minX)/width, 1-(y-minY)/height]);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(corners.flat(), 3));
@@ -262,7 +262,7 @@ export class PathScene {
       disposeObject(child);
     }
     const points = this.samples.filter((sample) => sample.stable !== false).map((sample) => sample.position);
-    // Break the path at gaps or limited tracking, rather than drawing invented segments.
+    // 在间隔或受限追踪处断开路径，不把中间没采到的线段补出来。
     let run = [];
     const addRun = () => {
       if (run.length >= 2) {

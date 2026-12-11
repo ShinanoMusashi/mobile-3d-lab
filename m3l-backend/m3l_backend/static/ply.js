@@ -1,5 +1,5 @@
-/** Parse the application's binary little-endian XYZ/RGB PLY point cloud.
- * This deliberately accepts the project's own vertex-only schema, not arbitrary PLY.
+/** 解析本项目的小端二进制 XYZ/RGB PLY 点云。
+ * 只接受项目自己的纯顶点格式，不解析任意 PLY。
  */
 export function parsePointCloud(buffer) {
   const bytes = new Uint8Array(buffer);
@@ -22,13 +22,13 @@ export function parsePointCloud(buffer) {
   if (!Number.isSafeInteger(count) || count < 1 || count > 5000000) throw new Error("点云数量超出可显示范围");
   const schema = ['property float x', 'property float y', 'property float z', 'property uchar red', 'property uchar green', 'property uchar blue', 'end_header', ''];
   if (header.slice(3).join('\n') !== schema.join('\n') || start + count * 15 !== bytes.length) throw new Error("点云数据不完整或格式不支持");
-  // Uniformly sample the entire file so all captured frames contribute.
+  // 均匀抽取整个文件，让各采集帧都出现在预览里。
   const step = Math.ceil(count / 500000);
   const displayed = Math.ceil(count / step);
   const positions = new Float32Array(displayed * 3);
   const colors = new Float32Array(displayed * 3);
   const view = new DataView(buffer);
-  // Three.js vertex colors are linear while the PLY stores sRGB camera bytes.
+  // Three.js 顶点色是线性的，PLY 里存的是 sRGB 相机字节。
   const linear = Array.from({length: 256}, (_, i) => {
     const v = i / 255;
     return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
@@ -45,7 +45,7 @@ export function parsePointCloud(buffer) {
   return {positions, colors, count, displayed};
 }
 
-/** Read at most 80 MB, including when Content-Length is unavailable. */
+/** 最多读取 80 MB；没有 Content-Length 时也按这个上限截断。 */
 export async function readPointCloud(response) {
   const maxBytes = 80 * 1024 * 1024;
   const length = Number(response.headers.get("content-length"));

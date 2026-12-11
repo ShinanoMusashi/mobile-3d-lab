@@ -1,3 +1,4 @@
+"""扫描上传 API 的集成测试。"""
 import json
 
 from fastapi.testclient import TestClient
@@ -172,7 +173,7 @@ def test_frame_metadata_upload_and_old_scan_compatibility(tmp_path):
     assert old.json()["frameMetadataUrl"] is None
     assert client.get(f"/api/scans/{old.json()['id']}/frame-metadata").status_code == 404
 
-    # Old persisted meta.json files predate the optional URL field.
+    # 旧的 meta.json 还没有可选的逐帧元数据地址字段。
     meta_path = tmp_path / old.json()["id"] / "meta.json"
     old_meta = json.loads(meta_path.read_text())
     old_meta.pop("frameMetadataUrl")

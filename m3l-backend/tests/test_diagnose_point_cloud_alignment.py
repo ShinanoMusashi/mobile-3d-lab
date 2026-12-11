@@ -1,4 +1,4 @@
-"""Synthetic tests for offline point-cloud alignment diagnostics."""
+"""离线点云对齐诊断的合成数据测试。"""
 import importlib.util
 from pathlib import Path
 import sys
@@ -16,8 +16,8 @@ spec.loader.exec_module(module)
 
 
 def pair(count):
-    # A global scale 0.5 aligns the inlier pairs; tests are synthetic and do
-    # not assert that this scale is appropriate for any real recording.
+    # 全局尺度 0.5 能对齐这些内点对。数据是合成的，
+    # 并不表示这个尺度适用于任何真实录制。
     return {'mask': np.ones(count, dtype=bool), 'visualInlierCount': count + 2,
             'baseline': .1, 'camera_delta': np.array([-.1, 0., 0.]),
             'direction_delta': np.tile([.2, 0., 0.], (count, 1)),

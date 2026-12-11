@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Experimental held-out depth-scale comparison; never modifies input depth or scan.
+"""实验性的留出深度尺度对比；绝不修改输入深度或扫描。
 
-Requires numpy, opencv-python with SIFT, ffmpeg and ffprobe. The scan must have
-version-1 ARKit frame metadata and four original-resolution, unrotated depth NPYs.
-The fit compares a single positive scale against identity using tracked feature
-pairs, not ground-truth geometry. Independent frames + disjoint image ROIs and
-SIFT screening reduce leakage but do not prove independent world features.
+需要 numpy、带 SIFT 的 opencv-python，以及 ffmpeg 和 ffprobe。扫描必须有
+第 1 版 ARKit 逐帧元数据，以及四张原始分辨率、未旋转的深度 NPY。
+拟合比较的是单一正尺度和恒等尺度，依据是追踪到的特征对，不是真值几何。
+独立帧、不相交的图像区域和 SIFT 筛选能减少泄漏，但不能证明世界坐标里的特征彼此独立。
 """
 import argparse
 import json
@@ -17,7 +16,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-# Fixed independently of the selected scan/results.
+# 阈值与所选扫描和结果无关，固定写死，避免结果随扫描内容漂移。
 RATIO = 0.7
 RANSAC_PX = 1.5
 EPIPOLAR_PX = 3.0
@@ -36,6 +35,7 @@ def fail(message):
 
 
 def nearest_frames(frames, times):
+    """把请求时刻对齐到四帧互不相同、且追踪正常的元数据帧。"""
     if any(not np.isfinite(t) or t < frames[0]['videoTime'] or t > frames[-1]['videoTime'] for t in times):
         fail('Requested times must lie within the recorded video times')
     indexed = [min(enumerate(frames), key=lambda item: abs(item[1]['videoTime'] - t)) for t in times]
@@ -49,6 +49,7 @@ def nearest_frames(frames, times):
 
 
 def match_pair(features1, features2, frame1, frame2, scaled_size, expected_size):
+    """用 SIFT、RANSAC 和 ARKit 极线几何筛出一对帧上的静态对应点。"""
     keys1, descriptors1 = features1
     keys2, descriptors2 = features2
     if descriptors1 is None or descriptors2 is None:
@@ -79,6 +80,7 @@ def match_pair(features1, features2, frame1, frame2, scaled_size, expected_size)
     for T in (T1, T2):
         if T.shape != (4, 4) or not np.isfinite(T).all() or not np.allclose(T[3], [0,0,0,1], atol=1e-5) or not np.allclose(T[:3,:3].T @ T[:3,:3], np.eye(3), atol=1e-3) or not np.isclose(np.linalg.det(T[:3,:3]), 1, atol=1e-3):
             fail('Invalid rigid cameraToWorld transform')
+    # 把 AR 相机坐标（x 右、y 上、z 向后）转到 OpenCV（x 右、y 下、z 向前）。
     Q = np.diag([1., -1., -1.])
     R = Q @ T2[:3,:3].T @ T1[:3,:3] @ Q
     t = Q @ T2[:3,:3].T @ (T1[:3,3] - T2[:3,3])
@@ -113,6 +115,7 @@ def match_pair(features1, features2, frame1, frame2, scaled_size, expected_size)
 
 
 def data_pair(pair, f1, f2, roots, full_size, roi):
+    """只保留左半或右半画面里的对应点，并用深度算出世界坐标位移。"""
     height,width=full_size
     x1,x2=pair['xy1'][:,0],pair['xy2'][:,0]
     fraction = TRAIN_X_MAX if roi == 'left' else VALID_X_MIN
@@ -143,6 +146,7 @@ def errors(pair, scale):
 
 
 def fit_scale(pair):
+    """在 0.1 到 2 的尺度网格上，取使三维对应距离中位数最小的正尺度。"""
     if pair['mask'].sum()<MIN_MATCHES:
         fail('Too few training matches after quality and ROI filtering')
     grid=np.linspace(.1,2.,1901)
@@ -201,8 +205,8 @@ def run(args):
     train=data_pair(match_pair(features[indices[0][0]],features[indices[1][0]],indices[0][1],indices[1][1],(new_width,new_height),(height,width)),indices[0][1],indices[1][1],args.depth_dir,(height,width),'left')
     test=data_pair(match_pair(features[indices[2][0]],features[indices[3][0]],indices[2][1],indices[3][1],(new_width,new_height),(height,width)),indices[2][1],indices[3][1],args.depth_dir,(height,width),'right')
     scale=fit_scale(train)
-    # Screen held-out descriptors against *all* selected train descriptors.
-    # Different appearances can still correspond to the same physical surface.
+    # 用全部已选训练描述子筛掉验证集里可能泄漏的特征。
+    # 外观不同仍可能对应同一物理表面。
     train_desc=np.concatenate([train['ds1'][train['mask']],train['ds2'][train['mask']]]).astype(np.float32)
     matcher=cv2.BFMatcher()
     nearest=[np.asarray([m.distance for m in matcher.match(ds.astype(np.float32),train_desc)]) for ds in (test['ds1'],test['ds2'])]

@@ -1,4 +1,4 @@
-"""Single-process, serial background reconstruction of uploaded scans."""
+"""单进程、串行的后台重建：一次只处理一个已上传扫描。"""
 import json
 import os
 import subprocess
@@ -16,7 +16,7 @@ ReconstructionRunner = Callable[[Path, Path], None]
 
 
 def published_result_is_complete(output_dir: Path) -> bool:
-    """Check the atomically published, current-version raw-overlay output."""
+    """检查已原子发布、且为当前版本的原始点云叠加结果是否完整。"""
     try:
         manifest = json.loads((output_dir / 'manifest.json').read_text(encoding='utf-8'))
         frames = manifest['frameResults']
@@ -42,12 +42,14 @@ def published_result_is_complete(output_dir: Path) -> bool:
         expected = ['ply', 'format binary_little_endian 1.0', f'element vertex {total}',
                     'property float x', 'property float y', 'property float z',
                     'property uchar red', 'property uchar green', 'property uchar blue', 'end_header']
+        # 合并点云必须是小端二进制 PLY，顶点总数等于各帧点数之和，且每点 15 字节。
         return header == expected and path.stat().st_size == end + len(marker) + 15 * total
     except (OSError, ValueError, KeyError, TypeError, UnicodeDecodeError):
         return False
 
 
 def default_runner(scan_dir: Path, output_dir: Path) -> None:
+    """用独立 Python 子进程跑离线重建脚本，不在请求线程里加载模型。"""
     backend = Path(__file__).resolve().parent.parent
     python = Path(os.environ.get('M3L_RECON_PYTHON', sys.executable)).expanduser()
     model = Path(os.environ.get('M3L_RECON_MODEL_DIR', str(backend.parent / 'weights' / 'depth-anything-v2-metric-indoor-small'))).expanduser()
@@ -59,6 +61,7 @@ def default_runner(scan_dir: Path, output_dir: Path) -> None:
     if not script.is_file():
         raise RuntimeError('找不到重建脚本，请检查后端安装。')
     env = os.environ.copy()
+    # 强制离线，重建时不得访问 Hugging Face 下载权重。
     env['HF_HUB_OFFLINE'] = '1'
     env['TRANSFORMERS_OFFLINE'] = '1'
     try:
@@ -74,7 +77,7 @@ def default_runner(scan_dir: Path, output_dir: Path) -> None:
 
 
 class ReconstructionManager:
-    """One worker per backend process. Do not start multiple server workers."""
+    """每个后端进程只有一个工作线程。不要启动多个服务 worker。"""
     def __init__(self, store: ScanStore, runner: ReconstructionRunner | None = None) -> None:
         self.store = store
         self.runner = runner or default_runner
@@ -92,6 +95,7 @@ class ReconstructionManager:
 
     def _write(self, scan_id: str, state: ReconstructionStatus) -> None:
         path = self._status_file(scan_id)
+        # 先写临时文件再原子替换，避免读到写了一半的状态。
         temporary = None
         try:
             with NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, prefix='.reconstruction-', delete=False) as file:
@@ -115,6 +119,7 @@ class ReconstructionManager:
             if self.store.frame_metadata_path(scan_id) is None:
                 raise ValueError('没有逐帧相机数据，无法生成点云。')
             current = self.status(scan_id)
+            # 排队、运行中或已完成的扫描不再接受新任务，避免覆盖已有结果。
             if current.status in ('queued', 'running', 'completed'):
                 raise ValueError('扫描已经在处理或已生成点云。')
             if self.output_dir(scan_id).exists():
@@ -143,8 +148,7 @@ class ReconstructionManager:
             self._write(scan_id, ReconstructionStatus(status='failed', message=str(error)[:2000] or '点云生成失败。'))
 
     def recover_interrupted(self) -> None:
-        # A restarted process has no in-memory worker queue. Do not silently
-        # resume jobs or overwrite any partially published output.
+        # 进程重启后内存里的任务队列已丢失。不要静默续跑，也不要覆盖已部分发布的输出。
         for path in self.store.root.glob('*/reconstruction.json'):
             try:
                 state = ReconstructionStatus.model_validate_json(path.read_text(encoding='utf-8'))
@@ -164,6 +168,6 @@ class ReconstructionManager:
                 continue
 
     def shutdown(self) -> None:
-        # Let the active subprocess finish before a restart can touch its output.
-        # Queued work is canceled and will be marked interrupted on next startup.
+        # 先等当前子进程结束，避免重启时改到它的输出。
+        # 排队中的任务会被取消，下次启动时标记为已中断。
         self.executor.shutdown(wait=True, cancel_futures=True)

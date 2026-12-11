@@ -1,4 +1,4 @@
-"""Geometry checks use synthetic data and need NumPy, Pillow and pytest only."""
+"""几何检查使用合成数据，只需要 NumPy、Pillow 和 pytest。"""
 import importlib.util
 from pathlib import Path
 
@@ -36,8 +36,8 @@ def test_video_orientation_preserves_original_depth_pixels(transform, expected):
 
 
 @pytest.mark.parametrize("transform", [
-    [1, 0, 0, -1, 0, 0],  # mirror
-    [1, 0.1, 0, 1, 0, 0],  # shear
+    [1, 0, 0, -1, 0, 0],  # 镜像
+    [1, 0.1, 0, 1, 0, 0],  # 剪切
     [float("nan"), 0, 0, 1, 0, 0],
     [1, 0, 0],
 ])
@@ -49,14 +49,14 @@ def test_video_orientation_rejects_unsupported_transforms(transform):
 def test_backprojection_rotates_translates_and_preserves_rgb():
     cloud = load_script("build_point_cloud")
     intrinsics = np.array([[100., 0., 2.], [0., 80., 1.], [0., 0., 1.]])
-    # Camera-to-world: +90 degrees about Y, then translation [1, 2, 3].
+    # 相机到世界：绕 Y 轴 +90 度，再平移 [1, 2, 3]。
     camera_to_world = np.array([[0., 0., 1., 1.], [0., 1., 0., 2.],
                                 [-1., 0., 0., 3.], [0., 0., 0., 1.]])
     rgb = np.arange(4 * 5 * 3, dtype=np.uint8).reshape(4, 5, 3)
     depth = np.full((4, 5), 2., dtype=np.float32)
     points, colors, _ = cloud.project(rgb, depth, intrinsics, camera_to_world, 1, 0.05, 20.)
-    # Raw pixel (u=3, v=2) gives CV [0.02, 0.025, 2],
-    # AR [0.02, -0.025, -2], then the pose gives world [-1, 1.975, 2.98].
+    # 原始像素 (u=3, v=2) 得到计算机视觉坐标 [0.02, 0.025, 2]，
+    # AR 坐标 [0.02, -0.025, -2]，再乘位姿得到世界坐标 [-1, 1.975, 2.98]。
     index = 2 * 5 + 3
     assert np.allclose(points[index], [-1., 1.975, 2.98], atol=1e-6)
     assert np.array_equal(colors[index], rgb[2, 3])
@@ -72,6 +72,6 @@ def test_two_views_of_known_point_agree():
     second_pose[0, 3] = 0.02
     first, _, _ = cloud.project(rgb, depth, intrinsics, first_pose, 1, 0.05, 20.)
     second, _, _ = cloud.project(rgb, depth, intrinsics, second_pose, 1, 0.05, 20.)
-    # At depth 2 m, 2 cm of translation moves a feature by exactly one pixel.
+    # 深度 2 米时，平移 2 厘米恰好让特征移动一个像素。
     assert np.allclose(first[1 * 5 + 2], [0., 0., -2.], atol=1e-6)
     assert np.allclose(second[1 * 5 + 1], [0., 0., -2.], atol=1e-6)

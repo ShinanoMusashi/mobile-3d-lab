@@ -243,7 +243,7 @@ function describe(scan, extra) {
 }
 
 function calibratedFrames(metadata, count = 12) {
-  // Keep the final sample clear of video end so browser seeking cannot clamp it.
+  // 最后一帧离开视频结尾一点，避免浏览器寻址时被钳到末尾。
   const maxTime = metadata.frames.at(-1).videoTime - 0.1;
   const usable = metadata.frames.filter((f) => f._stableTracking && f.videoTime <= maxTime);
   if (!usable.length) return [];
@@ -346,7 +346,7 @@ async function loadScans() {
     renderList(scans);
   }
   if (!selectedId && scans.length > 0) {
-    // selectScan starts frame loading asynchronously; status polling runs independently.
+    // selectScan 异步开始加载画面；状态轮询独立进行。
     void selectScan(scans[0]).catch(() => { stats.textContent = "扫描数据加载失败。"; });
   } else if (scans.length === 0) {
     stats.textContent = "选择一次扫描。";

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Check project() against Open3D SampleRedwoodRGBDImages reference RGB-D data.
+"""用 Open3D 的 SampleRedwoodRGBDImages 参考 RGB-D 数据核对 project()。
 
-Pass the extracted sample folder containing camera_primesense.json, trajectory.log,
-color/ and depth/. No input data are modified. Output is a JSON report, not a
-measurement of iPhone accuracy; see redwood-validation.md for assumptions.
+传入已解压的样本目录，其中应有 camera_primesense.json、trajectory.log、
+color/ 和 depth/。不修改任何输入。输出是 JSON 报告，不是 iPhone 精度测量；
+假设见 redwood-validation.md。
 """
 import argparse
 import json
@@ -17,9 +17,10 @@ from build_point_cloud import project
 
 
 def load_sample(root):
+    """读取 Redwood 样本的内参、轨迹和毫米深度，深度换算成米。"""
     intrinsics = json.loads((root / 'camera_primesense.json').read_text())
     width, height = intrinsics['width'], intrinsics['height']
-    # Open3D stores intrinsic_matrix in column-major order.
+    # Open3D 把 intrinsic_matrix 按列主序存储，读入后要转置。
     k = np.asarray(intrinsics['intrinsic_matrix'], dtype=np.float64).reshape(3, 3).T
     lines = (root / 'trajectory.log').read_text().splitlines()
     if len(lines) % 5:
@@ -44,8 +45,9 @@ def load_sample(root):
 
 
 def compare(source, target, k, poses, depths, colors, width, height, pose_mode):
-    # Redwood is CV camera coordinates x-right/y-down/z-forward. project() expects
-    # AR camera coordinates x-right/y-up/z-back; this conversion preserves world.
+    """把源帧点云投到目标帧，比较光轴深度残差；pose_mode 用来对照错误坐标轴。"""
+    # Redwood 使用计算机视觉相机坐标：x 向右、y 向下、z 向前。
+    # project() 期望 AR 相机坐标：x 向右、y 向上、z 向后；下面的转换保持世界坐标不变。
     cv_to_ar = np.diag([1.0, -1.0, -1.0, 1.0])
     if pose_mode == 'correct':
         pose = poses[source] @ cv_to_ar

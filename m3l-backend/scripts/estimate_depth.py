@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Estimate metric depth locally for specified video PTS, preserving raw pixel coordinates."""
+"""按指定视频时间戳在本地估计米制深度，并保持原始像素坐标。"""
 import argparse
 import hashlib
 import json
@@ -10,12 +10,13 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+# 只接受约定的室内度量模型权重，避免用错 checkpoint。
 EXPECTED_SHA256 = 'e990eb82fbf11b05b7813261196a2b841bdcf5a05f64396724a8987fa90504a3'
 
 
 def video_orientation(track_transform):
-    """Return the display rotation and the inverse turn for raw pixel coordinates."""
-    # The affine linear part maps raw sensor pixels to display coordinates.
+    """返回显示用旋转，以及把深度图旋回原始像素坐标所需的逆旋转次数。"""
+    # 仿射变换的线性部分把原始传感器像素映射到显示坐标。
     values = track_transform[:4]
     if len(values) != 4 or any(not np.isfinite(v) or abs(v - round(v)) > 1e-5 for v in values):
         raise ValueError('Video transform must be an orthogonal quarter turn')
@@ -86,6 +87,7 @@ def main():
             depth = processor.post_process_depth_estimation(output, target_sizes=[(image.height,image.width)])[0]['predicted_depth']
             if args.device == 'mps': torch.mps.synchronize()
         elapsed = time.perf_counter() - start
+        # 模型在正向显示图上推理；再按逆旋转旋回未旋转的传感器坐标。
         depth_raw = np.rot90(depth.cpu().numpy(), inverse_k).copy()
         if depth_raw.shape != (h,w) or not np.isfinite(depth_raw).all() or np.min(depth_raw) <= 0:
             raise ValueError('Invalid depth map')

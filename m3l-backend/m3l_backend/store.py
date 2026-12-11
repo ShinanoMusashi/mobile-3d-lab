@@ -1,3 +1,4 @@
+"""把一次扫描的视频、运动数据和元数据写到本地目录。"""
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -6,11 +7,14 @@ from m3l_backend.schemas import MotionClip, ScanSummary, clip_duration_sec
 
 
 class ScanStore:
+    """每个扫描独占一个 UUID 子目录。"""
+
     def __init__(self, root: Path) -> None:
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)
 
     def create(self, video: bytes, clip: MotionClip, frame_metadata: bytes | None = None) -> ScanSummary:
+        """写入视频、运动 JSON，以及可选的逐帧相机元数据。"""
         scan_id = str(uuid.uuid4())
         folder = self.root / scan_id
         folder.mkdir()
@@ -61,6 +65,7 @@ class ScanStore:
         return self._folder(scan_id)
 
     def _folder(self, scan_id: str) -> Path:
+        # 只接受合法 UUID，避免用扫描 ID 做路径穿越。
         try:
             parsed = uuid.UUID(scan_id)
         except ValueError:
