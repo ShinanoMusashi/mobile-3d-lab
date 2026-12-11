@@ -2,9 +2,13 @@
 
 Never modifies input or writes dense point clouds. See README for limitations.
 """
-import argparse, json, subprocess, sys
+import argparse
+import json
+import subprocess
+import sys
 from pathlib import Path
-import numpy as np, cv2
+import cv2
+import numpy as np
 S = PRE = R = None
 meta = []
 Q = np.diag([1.0, -1.0, -1.0])
@@ -19,6 +23,7 @@ def collect(indices):
     return a.reshape(len(indices), 1440, 1920, 3)
 
 def compute_track(name, indices, im, phase):
+    # The old tracks define a scene-specific ROI only; they are not new matches.
     ref = json.loads((PRE / f'{name}_tracks.json').read_text())
     mask = np.zeros((1440, 1920), np.uint8)
     if phase == 'train':
@@ -72,6 +77,7 @@ def compute_track(name, indices, im, phase):
     rays1 /= np.linalg.norm(rays1, axis=0)
     rays2 /= np.linalg.norm(rays2, axis=0)
     ang = np.degrees(np.arccos(np.clip(np.sum(rays1 * rays2, axis=0), -1, 1)))
+    # These are exploratory 3 px gates, not correctness or reflection labels.
     good = np.isfinite(epi) & np.isfinite(repro) & (epi < 3) & (repro < 3) & (X[2] > 0.05) & (X2[2] > 0.05) & (ang > 1) & (b[:, 0] > 0) & (b[:, 0] < 1920) & (b[:, 1] > 0) & (b[:, 1] < 1440)
     rows = [{'src': a[i].tolist(), 'dst': b[i].tolist(), 'z': float(X[2, i]), 'epi': float(epi[i]), 'reprojection': float(repro[i]), 'parallax': float(ang[i])} for i in range(len(a)) if good[i]]
     canvas = np.concatenate([cv2.resize(im[0], (960, 720)), cv2.resize(im[-1], (960, 720))], axis=1)
@@ -81,7 +87,10 @@ def compute_track(name, indices, im, phase):
         cv2.line(canvas, x, y, (0, 200, 0), 1)
         cv2.circle(canvas, x, 2, (0, 0, 255), -1)
         cv2.circle(canvas, y, 2, (0, 0, 255), -1)
-    cv2.imwrite(str(R / f'{phase}_{name}.jpg'), canvas)
+    cv2.rectangle(canvas, (0, 0), (1919, 35), (0, 0, 0), -1)
+    cv2.putText(canvas, 'Geometry candidates only: not verified correspondences', (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
+    if not cv2.imwrite(str(R / f'{phase}_{name}.jpg'), canvas):
+        raise OSError('could not write candidate preview')
     print(phase, name, 'seed', len(orig), 'survived', len(a), 'candidate', len(rows), flush=True)
     return (rows, poly)
 
