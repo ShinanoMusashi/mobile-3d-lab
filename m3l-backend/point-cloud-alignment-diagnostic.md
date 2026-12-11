@@ -1,11 +1,11 @@
 # 自动点云相邻帧对齐诊断
 
-本工具检查自动重建结果中相邻帧的静态特征与深度投影是否一致。它输出 JSON，不更改扫描、深度、相机位姿或 PLY，也不启用尺度校正。需 Python、NumPy、带 SIFT 的 OpenCV、FFmpeg/FFprobe；可使用 [自动重建](automatic-reconstruction.md) 的独立环境。
+本工具检查自动重建结果中相邻帧的静态特征与深度投影是否一致。它输出 JSON，不更改扫描、深度、相机位姿或 PLY，也不启用尺度校正。需 NumPy、带 SIFT 的 OpenCV、FFmpeg/FFprobe；使用 `uv sync` 后的项目环境。
 
 在 `m3l-backend` 目录运行，使用已经完成的扫描和结果目录：
 
 ```bash
-.venv-reconstruction/bin/python scripts/diagnose_point_cloud_alignment.py \
+uv run python scripts/diagnose_point_cloud_alignment.py \
   data/scans/扫描ID data/scans/扫描ID/reconstruction-result
 ```
 

@@ -2,12 +2,12 @@
 
 `scripts/reconstruct_scan.py` 使用已有离线 Depth Anything V2 模型，从一段新版 iOS 扫描中选出 3–5 帧，运行深度推理并生成彩色点云 PLY。输出只是原始点云叠加，没有自动配准、尺度校正、降噪、网格或 GLB，不能认为已达到测量精度。
 
-依赖独立 Python 环境中的 PyTorch、Transformers、NumPy、Pillow 和 safetensors，以及命令行 `ffmpeg`、`ffprobe`；可选 OpenCV 以输出叠加诊断图。模型目录需要官方 Indoor Small 的 `model.safetensors`、`config.json` 和 `preprocessor_config.json`，脚本会验证模型权重的 SHA-256 并离线加载。依赖安装和模型准备见 [深度实验](depth-experiment.md)。
+依赖与上传服务共用 `uv sync` 安装的环境，其中包括 PyTorch、Transformers、NumPy、Pillow、safetensors 和 OpenCV，以及命令行 `ffmpeg`、`ffprobe`。模型目录需要官方 Indoor Small 的 `model.safetensors`、`config.json` 和 `preprocessor_config.json`，脚本会验证模型权重的 SHA-256 并离线加载。依赖安装和模型准备见 [深度实验](depth-experiment.md)。
 
-后端用于重建的 Python 与模型路径由后端配置提供。命令行独立执行示例：
+后端默认用当前虚拟环境的 Python 跑重建，模型路径由后端配置提供。在 `m3l-backend` 目录独立执行示例：
 
 ```bash
-.venv-reconstruction/bin/python scripts/reconstruct_scan.py \
+uv run python scripts/reconstruct_scan.py \
   --scan-dir data/scans/扫描ID \
   --output-dir /tmp/新的输出目录 \
   --model-dir ../weights/depth-anything-v2-metric-indoor-small

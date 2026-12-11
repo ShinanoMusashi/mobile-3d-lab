@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -48,8 +49,7 @@ def published_result_is_complete(output_dir: Path) -> bool:
 
 def default_runner(scan_dir: Path, output_dir: Path) -> None:
     backend = Path(__file__).resolve().parent.parent
-    default_python = backend / '.venv-reconstruction' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
-    python = Path(os.environ.get('M3L_RECON_PYTHON', str(default_python))).expanduser()
+    python = Path(os.environ.get('M3L_RECON_PYTHON', sys.executable)).expanduser()
     model = Path(os.environ.get('M3L_RECON_MODEL_DIR', str(backend.parent / 'weights' / 'depth-anything-v2-metric-indoor-small'))).expanduser()
     script = backend / 'scripts' / 'reconstruct_scan.py'
     if not python.is_file():

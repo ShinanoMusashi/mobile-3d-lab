@@ -13,10 +13,10 @@ curl -fL -o /tmp/m3l-redwood/sample.zip \
 unzip -q /tmp/m3l-redwood/sample.zip -d /tmp/m3l-redwood/data
 ```
 
-使用含 NumPy、OpenCV 的独立 Python 环境；可复用 [几何检查](geometry-check.md) 中创建的 `/tmp/m3l-geometry-env`。在 `m3l-backend` 目录执行：
+在 `m3l-backend` 目录执行（NumPy 与 OpenCV 已由 `uv sync` 安装）：
 
 ```bash
-/tmp/m3l-geometry-env/bin/python scripts/check_redwood_projection.py /tmp/m3l-redwood/data
+uv run python scripts/check_redwood_projection.py /tmp/m3l-redwood/data
 ```
 
 结果为标准输出中的 JSON，不写入或修改输入数据。可将输出重定向到自己的实验目录进行记录。

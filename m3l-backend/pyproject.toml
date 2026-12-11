@@ -3,10 +3,16 @@ name = "m3l-backend"
 version = "0.1.0"
 description = "Upload a scan video and motion clip, then preview the path."
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115.6,<1",
+    "numpy==2.5.5",
+    "opencv-python-headless>=4.10",
+    "pillow==13.0.0",
     "python-multipart>=0.0.20",
+    "safetensors==0.8.0",
+    "torch==2.15.0",
+    "transformers==5.26.0",
     "uvicorn>=0.34.0",
 ]
 
@@ -26,3 +32,11 @@ packages = ["m3l_backend"]
 [tool.hatch.build.targets.wheel.force-include]
 "m3l_backend/preview.html" = "m3l_backend/preview.html"
 "m3l_backend/static" = "m3l_backend/static"
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

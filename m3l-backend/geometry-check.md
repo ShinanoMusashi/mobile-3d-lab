@@ -2,25 +2,23 @@
 
 此工具检查两帧之间的画面特征与相机位姿、相机内参是否大致一致。它读取扫描目录里的 `video.mp4` 和 `frame_metadata.json`，不修改扫描数据，也不生成重建模型。没有逐帧元数据的旧扫描不能使用此工具。位姿可以来自 ARKit 或 ARCore；两者都使用 Y 轴向上的米制世界坐标，以及 X 向右、Y 向上、朝向负 Z 的相机坐标。
 
-## 准备独立环境
+## 准备环境
 
-需要 `ffmpeg` 和 `ffprobe` 命令在 `PATH` 中（通常随同一个 FFmpeg 安装包提供）。建议用独立的 Python 3.11 或 3.12 虚拟环境安装 NumPy 与 OpenCV，不要将这些实验依赖安装到后端服务使用的 `.venv`：
+需要 `ffmpeg` 和 `ffprobe` 在 `PATH` 中（通常随同一个 FFmpeg 安装包提供）。NumPy 与带 SIFT 的 OpenCV 由 `uv sync` 装进项目虚拟环境：
 
 ```bash
-python3.12 -m venv /tmp/m3l-geometry-env
-/tmp/m3l-geometry-env/bin/python -m pip install numpy opencv-python-headless
+cd m3l-backend
+uv sync
 ffmpeg -version
 ffprobe -version
 ```
-
-如果 `python3.12` 不在 PATH 中，请替换成机器上可用的 Python 3.11 或 3.12 可执行文件。`opencv-python-headless` 应包含 SIFT 实现。
 
 ## 选择帧并运行
 
 从 `m3l-backend` 目录运行，指定某一次扫描的目录，再提供两个视频时间，单位为秒：
 
 ```bash
-/tmp/m3l-geometry-env/bin/python scripts/check_frame_geometry.py \
+uv run python scripts/check_frame_geometry.py \
   data/scans/扫描ID 20.005 22.007
 ```
 
@@ -33,7 +31,7 @@ ffprobe -version
 可以用以下只读命令查看每秒附近记录到的状态和相机位置，帮助挑选时间；把目录改成自己的扫描目录：
 
 ```bash
-/tmp/m3l-geometry-env/bin/python - data/scans/扫描ID <<'PY'
+uv run python - data/scans/扫描ID <<'PY'
 import json, sys
 from pathlib import Path
 frames = json.loads((Path(sys.argv[1]) / 'frame_metadata.json').read_text())['frames']

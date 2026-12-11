@@ -6,7 +6,7 @@
 
 ```bash
 # 在 m3l-backend 目录执行；输出文件必须不存在。
-.venv-reconstruction/bin/python scripts/temporal_depth_experiment.py \
+uv run python scripts/temporal_depth_experiment.py \
   data/scans/扫描ID data/scans/扫描ID/reconstruction-result \
   --anchor 首帧尺度 --reserve-boxes /path/to/heldout-regions.json \
   --output /tmp/新的实验报告.json

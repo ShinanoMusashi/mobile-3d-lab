@@ -4,12 +4,12 @@
 
 ## 输入与使用
 
-需在独立的 NumPy + OpenCV（带 SIFT）环境中运行，且 `ffmpeg`、`ffprobe` 在 PATH。按 [几何检查](geometry-check.md) 创建环境。先用 [深度实验](depth-experiment.md) 生成四张各对应所选视频帧的 `.npy`：文件必须命名为 `depth_<真实videoTime，保留6位小数>.npy`，是未旋转原始传感器分辨率的米制光轴 Z 深度，来源和方向须自行核对。各文件须恰好存在于一个提供的 `--depth-dir` 目录内。
+在 `m3l-backend` 用 `uv sync` 准备环境后运行，且 `ffmpeg`、`ffprobe` 在 PATH。先用 [深度实验](depth-experiment.md) 生成四张各对应所选视频帧的 `.npy`：文件必须命名为 `depth_<真实videoTime，保留6位小数>.npy`，是未旋转原始传感器分辨率的米制光轴 Z 深度，来源和方向须自行核对。各文件须恰好存在于一个提供的 `--depth-dir` 目录内。
 
 例如，从 `m3l-backend` 运行（下列时间只适合对应的实验视频，换成其他扫描时应重新选择）：
 
 ```bash
-/tmp/m3l-geometry-env/bin/python scripts/calibrate_depth.py \
+uv run python scripts/calibrate_depth.py \
   data/scans/扫描ID \
   --depth-dir /path/to/depths-1 --depth-dir /path/to/depths-2 \
   --train 6 8 --validation 9 11

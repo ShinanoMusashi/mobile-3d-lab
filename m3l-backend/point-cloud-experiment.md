@@ -4,7 +4,7 @@
 
 ## 前提
 
-- 安装 Python、NumPy、`ffmpeg` 和 `ffprobe`；可选安装 OpenCV（`opencv-python-headless`）以生成按帧着色的二维诊断图。建议使用独立环境，不修改后端 `.venv`。
+- 在 `m3l-backend` 执行 `uv sync`。环境包含 NumPy 和 OpenCV，可生成按帧着色的二维诊断图；系统还需 `ffmpeg` 和 `ffprobe`。
 - 使用带 `frame_metadata.json` 的 iOS 或 Android 扫描，每张深度必须对应指定时间的确切视频帧，文件为二维 NumPy 数组（非 pickle），高度和宽度必须与原始画面一致、未经视频轨道旋转。必须确认推理时图像与内参处于同一像素方向，深度重采样后对应原像素网格。
 - **深度假设**：输入深度是沿相机光轴的 Z 深度，单位米，而不是像素射线上的径向距离。模型是否符合这一定义及深度是否准确均需参考数据验证；不能把模型标称的米制输出当成实测。
 
@@ -13,7 +13,7 @@
 从 `m3l-backend` 目录运行，替换扫描目录、深度文件及其对应的帧时间；输出目录必须是一个尚不存在的新路径：
 
 ```bash
-/path/to/python scripts/build_point_cloud.py data/scans/扫描ID /tmp/m3l-cloud-result \
+uv run python scripts/build_point_cloud.py data/scans/扫描ID /tmp/m3l-cloud-result \
   --frame 29.991666667 /path/to/depth-29.991667.npy \
   --frame 30.991666667 /path/to/depth-30.991667.npy \
   --frame 31.993333333 /path/to/depth-31.993333.npy \

@@ -2,11 +2,11 @@
 
 此实验在本地运行 Depth Anything V2 Metric Indoor Small，对选中的视频帧估计光轴方向的米制深度。结果用于检查多视角点云对齐，不代表测量真值；室内模型的名义深度范围为 0–20 米。模型以 Hypersim 训练，真实场景中可能有尺度偏差，逐帧深度也可能不一致。
 
-需要 Python 3.12、FFmpeg（包括 `ffmpeg` 和 `ffprobe`）和独立虚拟环境；无需更改后端运行环境。此次 Mac CPU 实验使用 torch 2.15.0、transformers 5.26.0、numpy 2.5.5、Pillow 13.0.0 和 safetensors 0.8.0：
+需要 FFmpeg（包括 `ffmpeg` 和 `ffprobe`）。依赖写在 `pyproject.toml` 里，由 `uv sync` 装进与后端相同的虚拟环境。版本与此前 Mac CPU 实验一致：torch 2.15.0、transformers 5.26.0、numpy 2.5.5、Pillow 13.0.0 和 safetensors 0.8.0，另外还有 OpenCV。
 
 ```bash
-python3.12 -m venv /tmp/m3l-depth-env
-/tmp/m3l-depth-env/bin/python -m pip install 'torch==2.15.0' 'transformers==5.26.0' 'numpy==2.5.5' 'Pillow==13.0.0' 'safetensors==0.8.0'
+cd m3l-backend
+uv sync
 ```
 
 从 [模型官方页面](https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf/tree/main) 下载 `model.safetensors`、`config.json` 和 `preprocessor_config.json` 到同一目录。模型文件的官方 SHA-256 是 `e990eb82fbf11b05b7813261196a2b841bdcf5a05f64396724a8987fa90504a3`；脚本每次运行时会核验它。不要把模型权重和用户视频提交到 Git。
@@ -14,7 +14,7 @@ python3.12 -m venv /tmp/m3l-depth-env
 运行示例（将路径和时间替换为自己的扫描）：
 
 ```bash
-HF_HUB_OFFLINE=1 /tmp/m3l-depth-env/bin/python scripts/estimate_depth.py \
+HF_HUB_OFFLINE=1 uv run python scripts/estimate_depth.py \
   data/scans/扫描ID /path/to/model-dir /path/to/output-dir \
   29.991667 30.991667 31.993333
 ```
