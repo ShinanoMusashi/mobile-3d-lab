@@ -33,6 +33,16 @@ class Tests(unittest.TestCase):
         self.assertEqual(out['pairedExtraFrames'],[2,3]); self.assertEqual(out['pairedProjectedObservations'],8)
         self.assertGreater(out['rawReprojectionPx']['median'],0)
         self.assertAlmostEqual(out['scaledReprojectionPx']['p90'],0)
+    def test_raw_observations_survive_scaled_projection_failure(self):
+        summary, md = fixture()
+        def model_depth(x, y):
+            return 40.0 if ((x >= 50) == (y >= 40)) else 1.0
+        out = evaluate(summary, md, (80, 100), model_depth)
+        self.assertEqual(out['status'], 'insufficient_evidence')
+        self.assertEqual(out['pairedProjectedObservations'], 0)
+        self.assertEqual(len(out['unscaledExtraViewErrors']), 8)
+        self.assertEqual({e['frameIndex'] for e in out['unscaledExtraViewErrors']}, {2, 3})
+
     def test_only_cap_or_cluster_not_enough(self):
         summary,md=fixture(); summary['tracks']=summary['tracks'][:2]
         self.assertEqual(evaluate(summary,md,(80,100),lambda x,y:1)['status'],'insufficient_evidence')

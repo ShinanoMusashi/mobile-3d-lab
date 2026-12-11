@@ -138,7 +138,7 @@ def evaluate(summary, metadata, shape, depth_at):
     need(xmax>xmin and ymax>ymin and abs(sum(a[0]*b[1]-b[0]*a[1] for a,b in zip(poly,poly[1:]+poly[:1])))>=32, 'degenerate polygon')
     tracks=summary.get('tracks'); need(isinstance(tracks,list) and len(tracks)<=10000, 'invalid tracks')
     cameras={start:source}; counts=Counter(); rows=[]; seen_points=set()
-    for track in tracks:
+    for track_index, track in enumerate(tracks):
         need(isinstance(track,dict), 'invalid track')
         if track.get('geometricCandidate') is not True: counts['nonCandidate']+=1; continue
         p=vector(track.get('sourcePixel'),2,'source pixel')
@@ -162,7 +162,7 @@ def evaluate(summary, metadata, shape, depth_at):
             target=cameras[idx]; obs=vector(v.get('observedPixel'),2,'observedPixel')
             need(0<=obs[0]<target['w'] and 0<=obs[1]<target['h'], 'observed pixel outside image')
             viewlist.append((idx,obs))
-        rows.append({'point':p,'z':float(z),'depth':d,'block':block,'views':viewlist})
+        rows.append({'trackIndex':track_index,'point':p,'z':float(z),'depth':d,'block':block,'views':viewlist})
     train=[r for r in rows if r['block'][0]==r['block'][1]]
     test=[r for r in rows if r['block'][0]!=r['block'][1]]
     report={'status':'insufficient_evidence','method':'2x2 spatial blocks; diagonal blocks fit; other blocks held out', 'startFrame':start,'endFrame':end,'trainTrackCount':len(train),'heldOutTrackCount':len(test),'trainBlockCount':len({r['block'] for r in train}),'heldOutBlockCount':len({r['block'] for r in test}),'skipCounts':dict(counts),'limitations':['Depth NPY provenance, source frame, axial convention, and metric scale cannot be verified from its bytes.', 'Additional-view tracks and poses are consistency checks, not independent ground truth.', 'Out-of-frame projections are not assigned an error; occlusion is not resolved.', 'A local scale does not validate or calibrate the rest of the image or any point cloud.']}
@@ -170,13 +170,15 @@ def evaluate(summary, metadata, shape, depth_at):
         report['reason']='need at least four tracks and both blocks in each split'; return report
     scale=median([r['z']/r['depth'] for r in train]); need(finite(scale) and scale>0, 'invalid fitted scale')
     report['candidateScale']=scale
-    raw=[]; corrected=[]; tested=0; supported=set(); bytrack=set()
+    raw=[]; corrected=[]; tested=0; supported=set(); bytrack=set(); raw_observations=[]
     for j,row in enumerate(test):
         for idx,obs in row['views']:
             tested+=1; target=cameras[idx]
             a=project(source,target,row['point'],row['depth']); b=project(source,target,row['point'],row['depth']*scale)
+            if a is not None: raw_observations.append({'trackIndex':row['trackIndex'],'frameIndex':idx,'errorPx':math.dist(a,obs)})
             if a is None or b is None: continue
             raw.append(math.dist(a,obs)); corrected.append(math.dist(b,obs)); supported.add(idx); bytrack.add(j)
+    report['unscaledExtraViewErrors']=raw_observations
     report.update({'heldOutValidViewObservations':tested,'pairedProjectedObservations':len(raw),'pairedHeldOutTracks':len(bytrack),'pairedExtraFrames':sorted(supported)})
     if len(raw)<4 or len(bytrack)<4 or len(supported)<1:
         report['reason']='insufficient held-out extra-view projections'; return report
