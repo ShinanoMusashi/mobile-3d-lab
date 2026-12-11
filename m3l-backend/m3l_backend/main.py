@@ -1,17 +1,19 @@
 """扫描上传、预览和后台重建的 HTTP 接口。"""
 import mimetypes
 import logging
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from m3l_backend.schemas import FrameMetadata, MotionClip, ReconstructionStatus, ScanSummary
 from m3l_backend.reconstruction import ReconstructionManager, ReconstructionRunner
 from m3l_backend.store import ScanStore
+from m3l_backend.trajectory_jobs import (ARTIFACTS, TrajectoryManager, TrajectoryRequest, default_runner, get_frame_png)
 
 PREVIEW_PATH = Path(__file__).with_name("preview.html")
 STATIC_DIR = Path(__file__).with_name("static")
@@ -25,15 +27,18 @@ def default_data_dir() -> Path:
     return Path(__file__).resolve().parent.parent / "data" / "scans"
 
 
-def create_app(data_dir: Path | None = None, reconstruction_runner: ReconstructionRunner | None = None) -> FastAPI:
+def create_app(data_dir: Path | None = None, reconstruction_runner: ReconstructionRunner | None = None, trajectory_runner=None) -> FastAPI:
     """组装存储、单线程重建队列和全部扫描接口。"""
     store = ScanStore(data_dir or default_data_dir())
     reconstruction = ReconstructionManager(store, runner=reconstruction_runner)
+    trajectory = TrajectoryManager(store, reconstruction.executor, runner=trajectory_runner or default_runner)
+    preview_slots = threading.BoundedSemaphore(2)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         # 启动时把上次中断的任务标成失败；关闭时等当前子进程结束。
         reconstruction.recover_interrupted()
+        trajectory.recover_interrupted()
         try:
             yield
         finally:
@@ -47,6 +52,7 @@ def create_app(data_dir: Path | None = None, reconstruction_runner: Reconstructi
     )
     app.state.store = store
     app.state.reconstruction = reconstruction
+    app.state.trajectory = trajectory
 
     @app.get("/", response_class=HTMLResponse)
     def preview() -> str:
@@ -144,6 +150,52 @@ def create_app(data_dir: Path | None = None, reconstruction_runner: Reconstructi
         if not path.is_file():
             raise HTTPException(status_code=404, detail="point cloud not found")
         return FileResponse(path, media_type="application/octet-stream", filename="point-cloud.ply")
+
+    @app.get("/api/scans/{scan_id}/trajectory-diagnostic/frame")
+    def trajectory_frame(scan_id: str, index: int = Query(ge=0)) -> Response:
+        if store.get(scan_id) is None:
+            raise HTTPException(status_code=404, detail="scan not found")
+        if not preview_slots.acquire(blocking=False):
+            raise HTTPException(status_code=429, detail="正在加载其他画面，请稍后重试")
+        try:
+            try:
+                image = get_frame_png(store, scan_id, index)
+            except ValueError as error:
+                raise HTTPException(status_code=422, detail=str(error)) from error
+            except RuntimeError as error:
+                raise HTTPException(status_code=500, detail=str(error)) from error
+        finally:
+            preview_slots.release()
+        return Response(content=image, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/scans/{scan_id}/trajectory-diagnostic", status_code=202)
+    def submit_trajectory(scan_id: str, body: TrajectoryRequest) -> dict:
+        if store.get(scan_id) is None:
+            raise HTTPException(status_code=404, detail="scan not found")
+        try:
+            return trajectory.submit(scan_id, body)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except RuntimeError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+
+    @app.get("/api/scans/{scan_id}/trajectory-diagnostic/{job_id}")
+    def trajectory_status(scan_id: str, job_id: str) -> dict:
+        if store.get(scan_id) is None:
+            raise HTTPException(status_code=404, detail="scan not found")
+        state = trajectory.get(scan_id, job_id)
+        if state is None:
+            raise HTTPException(status_code=404, detail="diagnostic not found")
+        return state
+
+    @app.get("/api/scans/{scan_id}/trajectory-diagnostic/{job_id}/artifacts/{name}")
+    def trajectory_artifact(scan_id: str, job_id: str, name: str) -> FileResponse:
+        if store.get(scan_id) is None:
+            raise HTTPException(status_code=404, detail="scan not found")
+        path = trajectory.artifact(scan_id, job_id, name)
+        if path is None:
+            raise HTTPException(status_code=404, detail="artifact not found")
+        return FileResponse(path, media_type=ARTIFACTS[name], headers={"Cache-Control": "no-store"})
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app

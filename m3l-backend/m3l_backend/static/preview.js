@@ -2,6 +2,7 @@ import { captureFrames } from "./frames.js";
 import { frameTimes, markStableFrames, samplesWithPosition } from "./pose.js";
 import { PathScene } from "./scene.js";
 import { parsePointCloud, readPointCloud } from "./ply.js";
+import { createTrajectoryDiagnostic } from "./trajectory-diagnostic.js";
 
 const list = document.querySelector("#list");
 const video = document.querySelector("#video");
@@ -22,6 +23,7 @@ const followControl = document.querySelector("#follow-control");
 const framesControl = document.querySelector("#frames-control");
 
 const scene = new PathScene(document.querySelector("#view"));
+const trajectoryDiagnostic = createTrajectoryDiagnostic();
 let selectedId = null;
 let captureToken = 0;
 let lastPosePaint = 0;
@@ -259,6 +261,7 @@ function calibratedFrames(metadata, count = 12) {
 
 async function selectScan(scan) {
   selectedId = scan.id;
+  trajectoryDiagnostic.selectScan(scan);
   scene.clearScan();
   for (const button of list.querySelectorAll(".scan")) {
     button.classList.toggle("selected", button.dataset.id === scan.id);
@@ -279,11 +282,13 @@ async function selectScan(scan) {
       const metadata = await response.json();
       if (token !== captureToken) return;
       if (metadata.schemaVersion !== 1 || !metadata.frames?.length || metadata.videoTrackTransform?.length !== 6) throw new Error("不支持的元数据");
+      trajectoryDiagnostic.setFrameMetadata(metadata);
       markStableFrames(metadata.frames);
       scene.setFrameMetadata(metadata);
       selectedFrames = calibratedFrames(metadata);
     } catch (_) {
       if (token !== captureToken) return;
+      trajectoryDiagnostic.metadataError();
       scene.setMotion(motion);
       metadataWarning = "帧数据读取失败，回退旧版估计 · ";
     }

@@ -81,6 +81,23 @@
       cursor: pointer;
     }
     .reconstruction button:disabled { opacity: 0.5; cursor: default; }
+    .trajectory-diagnostic { margin-top: 18px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; }
+    .trajectory-diagnostic [hidden] { display: none !important; }
+    .trajectory-diagnostic h2 { font-size: 16px; margin: 0 0 6px; }
+    .trajectory-diagnostic p { color: var(--muted); margin: 6px 0 10px; }
+    .trajectory-diagnostic .fields { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin-bottom: 10px; }
+    .trajectory-diagnostic label { display: grid; gap: 3px; color: var(--muted); font-size: 13px; }
+    .trajectory-diagnostic input { width: 7em; padding: 5px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+    .trajectory-diagnostic button, .trajectory-diagnostic a { color: var(--accent); background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font: inherit; text-decoration: none; cursor: pointer; }
+    .trajectory-diagnostic button:disabled { opacity: .5; cursor: default; }
+    .trajectory-diagnostic canvas { display: block; width: min(100%, 960px); height: auto; background: #10151b; touch-action: none; cursor: crosshair; }
+    .trajectory-diagnostic img { display: block; width: min(100%, 960px); height: auto; margin-top: 10px; }
+    .trajectory-diagnostic .links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+    .trajectory-diagnostic [role=status] { color: var(--muted); overflow-wrap: anywhere; }
+    .trajectory-table { max-height: 280px; overflow: auto; }
+    .trajectory-table table { border-collapse: collapse; font-size: 13px; }
+    .trajectory-table th, .trajectory-table td { padding: 5px 8px; border: 1px solid var(--line); white-space: nowrap; text-align: left; }
+    .trajectory-diagnostic summary { cursor: pointer; }
     .view-mode { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; }
     .view-mode button { color: inherit; background: #243140; border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; cursor: pointer; }
     .view-mode button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
@@ -168,6 +185,28 @@
           <button id="reset-view" type="button">重置视角</button>
           <span id="pose"></span>
         </div>
+      </div>
+      <div class="trajectory-diagnostic" id="trajectory-diagnostic">
+        <h2>特征轨迹诊断（实验）</h2>
+        <p>在起始画面中框选要跟踪的静止区域，例如瓶盖或标签。追踪和几何筛选可辅助检查匹配，并不能证明对应点正确或深度准确；反光、遮挡和重复纹理可能产生误匹配。此功能不修改点云。</p>
+        <div class="fields">
+          <label>起始帧（从 0 开始）<input id="trajectory-start-frame" type="number" min="0" step="1" inputmode="numeric" disabled></label>
+          <label>结束帧（与起始相差 2–120 帧）<input id="trajectory-end-frame" type="number" min="0" step="1" inputmode="numeric" disabled></label>
+          <button id="trajectory-load-frame" type="button" disabled>加载起始帧</button>
+          <button id="trajectory-run" type="button" disabled>生成轨迹诊断</button>
+        </div>
+        <p id="trajectory-frame-help">请先选择有逐帧相机数据的扫描。选区画面使用未经旋转的相机原始方向，可能与上方播放器方向不同。</p>
+        <canvas id="trajectory-roi-canvas" hidden aria-label="在原始相机画面中拖动以选取区域"></canvas>
+        <div class="fields" id="trajectory-roi-fields" hidden>
+          <label>区域左侧 x（像素）<input id="trajectory-roi-x" type="number" min="0" step="1" inputmode="numeric"></label>
+          <label>区域顶部 y（像素）<input id="trajectory-roi-y" type="number" min="0" step="1" inputmode="numeric"></label>
+          <label>区域宽度（像素）<input id="trajectory-roi-width" type="number" min="1" step="1" inputmode="numeric"></label>
+          <label>区域高度（像素）<input id="trajectory-roi-height" type="number" min="1" step="1" inputmode="numeric"></label>
+        </div>
+        <div id="trajectory-status" role="status" aria-live="polite">尚未生成轨迹诊断。</div>
+        <div id="trajectory-summary"></div>
+        <img id="trajectory-result" alt="选中区域的特征轨迹诊断图" hidden>
+        <div class="links"><a id="trajectory-download-image" hidden>下载轨迹图</a><a id="trajectory-download-summary" hidden>下载诊断数据 JSON</a></div>
       </div>
     </section>
   </main>

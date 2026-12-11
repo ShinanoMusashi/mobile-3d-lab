@@ -19,6 +19,7 @@ const context=vm.createContext({
  setTimeout(fn,ms){let x={fn,ms};timers.push(x);return x;}, clearTimeout(){},
  fetch(...args){return fetchImpl(...args)}, performance:{now:()=>0}, ResizeObserver:class {observe(){}},
  PathScene:class { resize(){} setMode(mode){calls.push('mode:'+mode)} clearPointCloud(){calls.push('clear')} setPointCloud(data){calls.push('cloud:'+data.count)} },
+ createTrajectoryDiagnostic(){return {selectScan(){},setFrameMetadata(){},metadataError(){}}},
  captureFrames(){}, frameTimes(){return []}, markStableFrames(){}, samplesWithPosition(){return []},
  parsePointCloud(buffer){if (buffer==='bad') throw Error('损坏');return {count:864000,displayed:432000}},
  async readPointCloud(response){return response.payload}, console
