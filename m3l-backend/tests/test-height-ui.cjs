@@ -14,7 +14,7 @@ class Image{constructor(){this.naturalWidth=100;this.naturalHeight=100;}async de
 class LocalURL extends URL{} LocalURL.createObjectURL=()=> 'blob:local';LocalURL.revokeObjectURL=()=>{};
 const calls=[], response=data=>({ok:true,json:async()=>data,blob:async()=>({})}); let wait;
 const ctx=vm.createContext({document,URL:LocalURL,Image,fetch:async(url,opts)=>{
- if(opts?.method==='POST'){calls.push({url,body:JSON.parse(opts.body)});if(wait)return new Promise(resolve=>{wait=resolve;});return response({report:{frameMedianMeters:.2,frameMinimumMeters:.19,frameMaximumMeters:.21,referenceComparison:{differenceCm:-1}},frames:calls.at(-1).body.regions.map(x=>({frameIndex:x.frameIndex,overlayDataUrl:'data:image/png;base64,YQ=='}))});}
+ if(opts?.method==='POST'){calls.push({url,body:JSON.parse(opts.body)});if(wait)return new Promise(resolve=>{wait=resolve;});return response({report:{frameMedianMeters:.2,frameMinimumMeters:-.01,frameMaximumMeters:.21,referenceComparison:{differenceCm:-1},frames:[{frameIndex:1,heightProxyMeters:-.01,warning:'顶部低于支撑面，请检查选区和坐标。'}]},frames:calls.at(-1).body.regions.map(x=>({frameIndex:x.frameIndex,overlayDataUrl:'data:image/png;base64,YQ=='}))});}
  return response({});
 }});
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../m3l_backend/static/height-diagnostic.js'),'utf8').replace('export function','function'),ctx);
@@ -29,6 +29,8 @@ function draw(mode,x,y,w,h){el('height-region').value=mode;fire('height-canvas',
  el('height-reference').value='21';await fire('height-run','click');
  assert.equal(calls[0].url,'/api/scans/scan/da3-reconstruction/job/height-diagnostic');assert.equal(calls[0].body.referenceHeightCm,21);assert.equal(calls[0].body.regions.length,1);assert.equal(calls[0].body.regions[0].frameIndex,1);
  assert.equal(el('height-summary').children[1].textContent.includes('20.00 cm'),true);assert.equal(el('height-overlays').children.length,2);
+ assert.ok(el('height-summary').children.some(x=>x.textContent.includes('帧 1：-1.00 cm；警告')));
+ assert.ok(el('height-summary').children.some(x=>x.textContent.includes('彼此相关')));
  const download=el('height-summary').children.at(-1);assert.equal(download.download,'height-diagnostic.json');assert.ok(download.href.startsWith('data:application/json;'));
  el('height-reference').value='-1';await fire('height-run','click');assert.equal(calls.length,1);assert.match(el('height-status').textContent,/大于零/);
  el('height-reference').value='';wait=true;const pending=fire('height-run','click');await new Promise(r=>setImmediate(r));ui.selectScan({id:'other'});wait(response({report:{frameMedianMeters:1},frames:[]}));await pending;assert.equal(el('height-summary').children.length,0);assert.match(el('height-status').textContent,/请选择/);

@@ -98,6 +98,15 @@ export function createHeightDiagnostic() {
       title.textContent=Number.isFinite(median) ? `顶部相对支撑面的有符号高度中位数：${(median*100).toFixed(2)} cm。` : '没有可用的高度中位数。';summary.append(title);
       if(Number.isFinite(median) && median<=0){const warning=document.createElement('p');warning.textContent='警告：估计高度不为正，请检查顶部、支撑面选区及相机坐标。';summary.append(warning);}
       const metrics=document.createElement('pre');metrics.style.whiteSpace='pre-wrap';metrics.textContent=JSON.stringify({frameMinimumMeters:data.report.frameMinimumMeters,frameMaximumMeters:data.report.frameMaximumMeters,referenceComparison:data.report.referenceComparison},null,2);summary.append(metrics);
+      const dependence=document.createElement('p');dependence.textContent='各帧来自同一次 DA3 预测和同一段扫描，彼此相关；帧间一致性不等于独立精度验证。';summary.append(dependence);
+      if(Array.isArray(data.report.frames)) for(const item of data.report.frames) {
+        const line=document.createElement('p');
+        const value=Number.isFinite(item.heightProxyMeters) ? `${(item.heightProxyMeters*100).toFixed(2)} cm` : '无有效高度';
+        const nonpositive=Number.isFinite(item.heightProxyMeters) && item.heightProxyMeters<=0;
+        const warning=typeof item.warning==='string' && item.warning ? item.warning : (nonpositive ? '高度不为正，请检查选区和坐标。' : '');
+        line.textContent=`帧 ${item.frameIndex}：${value}${warning ? `；警告：${warning}` : ''}`;
+        summary.append(line);
+      }
       const details=document.createElement('details'), heading=document.createElement('summary'), text=document.createElement('pre'); heading.textContent='查看逐帧测量数据';text.style.whiteSpace='pre-wrap';text.textContent=JSON.stringify(data.report,null,2);details.append(heading,text);summary.append(details);
       const download=document.createElement('a');download.textContent='下载高度对照 JSON';download.download='height-diagnostic.json';download.href='data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({regions:input,referenceHeightCm,report:data.report},null,2));summary.append(download);
       const seen=new Set();
