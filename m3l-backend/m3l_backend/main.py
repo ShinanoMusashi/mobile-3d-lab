@@ -14,6 +14,7 @@ from m3l_backend.schemas import FrameMetadata, MotionClip, ReconstructionStatus,
 from m3l_backend.reconstruction import ReconstructionManager, ReconstructionRunner
 from m3l_backend.da3_reconstruction import DA3Manager, DA3Request, DA3Status
 from m3l_backend.object_reconstruction import ObjectManager, ObjectRequest, PreviewRequest
+from m3l_backend.height_diagnostic import HeightDiagnostic, HeightRequest
 from m3l_backend.store import ScanStore
 from m3l_backend.trajectory_jobs import (ARTIFACTS, TrajectoryManager, TrajectoryRequest, default_runner, get_frame_png)
 
@@ -36,6 +37,7 @@ def create_app(data_dir: Path | None = None, reconstruction_runner: Reconstructi
     trajectory = TrajectoryManager(store, reconstruction.executor, runner=trajectory_runner or default_runner)
     da3 = DA3Manager(store, reconstruction.executor, runner=da3_runner)
     objects = ObjectManager(store, da3)
+    height = HeightDiagnostic(store, objects)
     preview_slots = threading.BoundedSemaphore(2)
 
     @asynccontextmanager
@@ -196,6 +198,16 @@ def create_app(data_dir: Path | None = None, reconstruction_runner: Reconstructi
         except (OSError, RuntimeError) as error:
             logger.exception("Object preview failed")
             raise HTTPException(status_code=500, detail="目标预览失败，请检查扫描数据后重试") from error
+
+    @app.post("/api/scans/{scan_id}/da3-reconstruction/{job_id}/height-diagnostic")
+    def diagnose_height(scan_id: str, job_id: str, body: HeightRequest) -> dict:
+        try:
+            return height.run(scan_id, job_id, body)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except (OSError, RuntimeError, KeyError, IndexError) as error:
+            logger.exception("Height diagnostic failed")
+            raise HTTPException(status_code=500, detail="高度诊断失败，请检查扫描数据后重试") from error
 
     @app.post("/api/scans/{scan_id}/da3-reconstruction/{job_id}/object-reconstruction")
     def reconstruct_object(scan_id: str, job_id: str, body: ObjectRequest) -> dict:
