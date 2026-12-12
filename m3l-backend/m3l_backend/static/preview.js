@@ -3,6 +3,7 @@ import { frameTimes, markStableFrames, samplesWithPosition } from "./pose.js";
 import { PathScene } from "./scene.js";
 import { parsePointCloud, readPointCloud } from "./ply.js";
 import { createDA3Object } from "./da3-object.js?v=da3-object-history-20261212";
+import { createHeightDiagnostic } from "./height-diagnostic.js?v=height-diagnostic-20261212";
 import { createTrajectoryDiagnostic } from "./trajectory-diagnostic.js";
 import { createDA3Reconstruction } from "./da3-reconstruction.js?v=da3-object-history-20261212";
 
@@ -27,6 +28,7 @@ const framesControl = document.querySelector("#frames-control");
 
 const scene = new PathScene(document.querySelector("#view"));
 const trajectoryDiagnostic = createTrajectoryDiagnostic();
+const heightDiagnostic = createHeightDiagnostic();
 let selectedId = null;
 let captureToken = 0;
 let lastPosePaint = 0;
@@ -56,7 +58,7 @@ const objectReconstruction = createDA3Object({
 });
 
 const da3Reconstruction = createDA3Reconstruction({
-  onSelection(entry) { objectReconstruction.selectJob(entry); },
+  onSelection(entry) { objectReconstruction.selectJob(entry); heightDiagnostic.selectJob(entry); },
   onAvailable(url) {
     da3Url = url;
     if (pendingCloudModel === 'da3' && pendingCloudUrl !== url) cancelCloudLoading();
@@ -331,6 +333,7 @@ async function selectScan(scan) {
   selectedId = scan.id;
   trajectoryDiagnostic.selectScan(scan);
   objectReconstruction.selectScan(scan);
+  heightDiagnostic.selectScan(scan);
   scene.clearScan();
   for (const button of list.querySelectorAll(".scan")) {
     button.classList.toggle("selected", button.dataset.id === scan.id);

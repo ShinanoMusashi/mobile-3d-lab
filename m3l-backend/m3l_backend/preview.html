@@ -229,6 +229,24 @@
         </div>
         <div id="object-summary"></div>
       </div>
+      <div class="trajectory-diagnostic" id="height-diagnostic">
+        <h2>目标高度对照（实验）</h2>
+        <p>选择上方 DA3 版本，加载画面后分别框住瓶盖顶部的小块区域与瓶底旁的支撑面。支撑面只是瓶底高度的近似，选区不准、反光、遮挡、深度及相机位姿误差都会影响结果。可标注多个视角；未看到完整目标的帧请不要选。</p>
+        <p>参考高度仅用于事后比较，不参与深度或尺度拟合；结果不是精确测量。</p>
+        <div id="height-status" role="status" aria-live="polite">请选择已完成的 DA3 版本。</div>
+        <div class="fields">
+          <label>选择帧 <select id="height-frame" disabled></select></label>
+          <button id="height-load" type="button" disabled>加载高度测量帧</button>
+          <label>框选区域 <select id="height-region" disabled><option value="top">瓶盖顶部</option><option value="support">瓶底旁支撑面</option></select></label>
+          <button id="height-clear" type="button" disabled>清除当前帧选区</button>
+          <label>实测高度（厘米，可选）<input id="height-reference" type="number" min="0.01" step="any" inputmode="decimal" placeholder="例如 21" disabled></label>
+          <button id="height-run" type="button" disabled>计算高度对照</button>
+        </div>
+        <canvas id="height-canvas" hidden aria-label="拖动框选顶部或支撑面"></canvas>
+        <p id="height-selection"></p>
+        <div id="height-summary"></div>
+        <div id="height-overlays"></div>
+      </div>
       <div class="trajectory-diagnostic" id="trajectory-diagnostic">
         <h2>特征轨迹诊断（实验）</h2>
         <p>在起始画面中框选要跟踪的静止区域，例如瓶盖或标签。追踪和几何筛选可辅助检查匹配，并不能证明对应点正确或深度准确；反光、遮挡和重复纹理可能产生误匹配。此功能不修改点云。</p>
@@ -261,6 +279,6 @@
       }
     }
   </script>
-  <script type="module" src="/static/preview.js?v=da3-object-history-20261212"></script>
+  <script type="module" src="/static/preview.js?v=height-diagnostic-20261212"></script>
 </body>
 </html>
