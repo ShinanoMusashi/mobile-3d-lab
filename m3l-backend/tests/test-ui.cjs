@@ -12,7 +12,7 @@ class Element {
 }
 const elements = new Map();
 const document = { querySelector(sel) { if (!elements.has(sel)) elements.set(sel,new Element(sel)); return elements.get(sel); } };
-const calls=[]; let fetchImpl;
+const calls=[]; let fetchImpl, da3Hooks;
 const timers=[];
 const context=vm.createContext({
  document, URL, AbortController, window:{location:{origin:'http://127.0.0.1:8000'}},
@@ -20,8 +20,9 @@ const context=vm.createContext({
  fetch(...args){return fetchImpl(...args)}, performance:{now:()=>0}, ResizeObserver:class {observe(){}},
  PathScene:class { resize(){} setMode(mode){calls.push('mode:'+mode)} clearPointCloud(){calls.push('clear')} setPointCloud(data){calls.push('cloud:'+data.count)} },
  createTrajectoryDiagnostic(){return {selectScan(){},setFrameMetadata(){},metadataError(){}}},
+ createDA3Reconstruction(hooks){da3Hooks=hooks;return {selectScan(){}}},
  captureFrames(){}, frameTimes(){return []}, markStableFrames(){}, samplesWithPosition(){return []},
- parsePointCloud(buffer){if (buffer==='bad') throw Error('损坏');return {count:864000,displayed:432000}},
+ parsePointCloud(buffer){if (buffer==='bad') throw Error('损坏');return buffer==='da3'?{count:42,displayed:42}:{count:864000,displayed:432000}},
  async readPointCloud(response){return response.payload}, console
 });
 let source=fs.readFileSync(process.argv[2] || path.join(__dirname,'../m3l_backend/static/preview.js'),'utf8').replace(/^import .*;\n/gm,'').replace('void refreshScans();','');
@@ -70,5 +71,57 @@ const response=(status,data)=>({status,ok:status>=200&&status<300,json:async()=>
  fetchImpl=async url=>url.endsWith('/point-cloud') ? response(200,'good') : response(200,{status:'completed',pointCloudUrl:'/api/scans/bad/reconstruction/point-cloud'});
  handlers['#view-cloud:click'](); await tick();await tick();
  assert.equal(el('view-cloud').attributes['aria-pressed'],'true');
+ // Reselecting the already visible DA2 cloud must cancel a pending DA3 load.
+ let resolvePendingDA3;
+ const currentlySelected={id:'bad',frameMetadataUrl:'/meta'};
+ const pendingUrl='http://127.0.0.1:8000/api/scans/bad/da3-reconstruction/11111111-1111-4111-8111-111111111111/point-cloud';
+ da3Hooks.onAvailable(pendingUrl);
+ fetchImpl=()=>new Promise(r=>resolvePendingDA3=r);
+ da3Hooks.onView(pendingUrl,currentlySelected);await tick();
+ handlers['#view-cloud:click']();
+ const da3BeforeCancel=calls.filter(x=>x==='cloud:42').length;
+ resolvePendingDA3(response(200,'da3'));await tick();await tick();
+ assert.equal(calls.filter(x=>x==='cloud:42').length,da3BeforeCancel);
+ assert.equal(el('view-cloud').attributes['aria-pressed'],'true');
+ assert.match(el('cloud-view-status').textContent,/864,000/);
+ // A DA3 selection must cancel a slower DA2 load; completion must not overwrite it.
+ let resolveSlowDA2;
+ fetchImpl=(url)=>url.includes('/reconstruction/point-cloud') ? new Promise(r=>resolveSlowDA2=r) : Promise.resolve(response(200,{status:'completed',pointCloudUrl:'/api/scans/switch/reconstruction/point-cloud'}));
+ exec("selectedId='switch'; beginReconstructionUpdates({id:'switch',frameMetadataUrl:'/meta'})");
+ await tick();await tick();
+ const da3Url='http://127.0.0.1:8000/api/scans/switch/da3-reconstruction/11111111-1111-4111-8111-111111111111/point-cloud';
+ da3Hooks.onAvailable(da3Url);
+ fetchImpl=async()=>response(200,'da3');
+ da3Hooks.onView(da3Url,{id:'switch'}); await tick();await tick();
+ assert.equal(el('view-da3').attributes['aria-pressed'],'true');
+ assert.equal(el('view-cloud').attributes['aria-pressed'],'false');
+ resolveSlowDA2(response(200,'good')); await tick();await tick();
+ assert.equal(el('view-da3').attributes['aria-pressed'],'true');
+ assert.equal(calls.at(-1),'mode:cloud');
+ assert.ok(calls.includes('cloud:42'));
+ // Changing selected history while its old cloud loads cancels that stale load.
+ let resolveOldVersion;
+ const thirdUrl=da3Url.replace('111111111111','333333333333');
+ const fourthUrl=da3Url.replace('111111111111','444444444444');
+ fetchImpl=()=>new Promise(r=>resolveOldVersion=r);
+ da3Hooks.onAvailable(thirdUrl); da3Hooks.onView(thirdUrl,{id:'switch'});await tick();
+ da3Hooks.onAvailable(fourthUrl);
+ const beforeOldVersion=calls.filter(x=>x==='cloud:42').length;
+ resolveOldVersion(response(200,'da3'));await tick();await tick();
+ assert.equal(calls.filter(x=>x==='cloud:42').length,beforeOldVersion);
+ assert.equal(el('view-da3').disabled,false);
+ assert.match(el('view-da3').textContent,/所选/);
+ // Switching scan while DA3 loads must discard the stale result.
+ let resolveOldDA3;
+ fetchImpl=()=>new Promise(r=>resolveOldDA3=r);
+ da3Hooks.onView(da3Url,{id:'switch'}); // already loaded; select another URL to force a reload
+ const otherUrl=da3Url.replace('111111111111','222222222222');
+ da3Hooks.onAvailable(otherUrl); da3Hooks.onView(otherUrl,{id:'switch'}); await tick();
+ const staleDA3=resolveOldDA3;
+ fetchImpl=async()=>response(200,{status:'running'});
+ exec("selectedId='newer'; beginReconstructionUpdates({id:'newer',frameMetadataUrl:'/meta'})");
+ const countBefore=calls.filter(x=>x==='cloud:42').length;
+ staleDA3(response(200,'da3')); await tick();await tick();
+ assert.equal(calls.filter(x=>x==='cloud:42').length,countBefore);
  console.log('UI: auto-load, mode switching, stale load cancellation, failure and retry passed');
 })().catch(error=>{console.error(error);process.exitCode=1});

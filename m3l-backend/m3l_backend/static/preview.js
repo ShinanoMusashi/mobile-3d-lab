@@ -3,6 +3,7 @@ import { frameTimes, markStableFrames, samplesWithPosition } from "./pose.js";
 import { PathScene } from "./scene.js";
 import { parsePointCloud, readPointCloud } from "./ply.js";
 import { createTrajectoryDiagnostic } from "./trajectory-diagnostic.js";
+import { createDA3Reconstruction } from "./da3-reconstruction.js?v=da3-history-20261212";
 
 const list = document.querySelector("#list");
 const video = document.querySelector("#video");
@@ -16,6 +17,7 @@ const reconstructionStart = document.querySelector("#reconstruction-start");
 const reconstructionDownload = document.querySelector("#reconstruction-download");
 const viewPath = document.querySelector("#view-path");
 const viewCloud = document.querySelector("#view-cloud");
+const viewDA3 = document.querySelector("#view-da3");
 const cloudViewStatus = document.querySelector("#cloud-view-status");
 const pathLegend = document.querySelector("#path-legend");
 const cloudLegend = document.querySelector("#cloud-legend");
@@ -34,7 +36,29 @@ let scansSignature = null;
 let cloudController = null;
 let cloudLoaded = false;
 let cloudUrl = null;
+let da3Url = null;
+let cloudLoadedModel = null;
+let cloudLoadedUrl = null;
+let cloudLoadSequence = 0;
+let selectedCloudIntent = null;
+let cloudSummary = '';
+let pendingCloudModel = null;
+let pendingCloudUrl = null;
 let userChosePath = false;
+
+const da3Reconstruction = createDA3Reconstruction({
+  onAvailable(url) {
+    da3Url = url;
+    if (pendingCloudModel === 'da3' && pendingCloudUrl !== url) cancelCloudLoading();
+    viewDA3.textContent = url && cloudLoadedModel === 'da3' && cloudLoadedUrl !== url ? '查看所选 DA3' : 'DA3 点云';
+  },
+  onView(url, scan) {
+    userChosePath = false;
+    selectedCloudIntent = 'da3';
+    if (cloudLoaded && cloudLoadedModel === 'da3' && cloudLoadedUrl === url) { cancelCloudLoading(); setViewMode('cloud'); }
+    else void loadPointCloud(url, scan, reconstructionToken, 'da3');
+  },
+});
 
 scene.timeSource = () => video.currentTime || 0;
 scene.onPose = (pose) => {
@@ -63,7 +87,8 @@ function setViewMode(mode) {
   const cloud = mode === "cloud" && cloudLoaded;
   scene.setMode(cloud ? "cloud" : "path");
   viewPath.setAttribute("aria-pressed", String(!cloud));
-  viewCloud.setAttribute("aria-pressed", String(cloud));
+  viewCloud.setAttribute("aria-pressed", String(cloud && cloudLoadedModel === 'da2'));
+  viewDA3.setAttribute("aria-pressed", String(cloud && cloudLoadedModel === 'da3'));
   pathLegend.hidden = cloud;
   cloudLegend.hidden = !cloud;
   followControl.hidden = cloud;
@@ -76,39 +101,62 @@ viewPath.addEventListener("click", () => {
   setViewMode("path");
 });
 viewCloud.addEventListener("click", () => {
-  if (cloudLoaded) setViewMode("cloud");
-  else if (cloudUrl && reconstructionScan) void loadPointCloud(cloudUrl, reconstructionScan, reconstructionToken);
+  userChosePath = false;
+  selectedCloudIntent = 'da2';
+  if (cloudLoaded && cloudLoadedModel === 'da2' && cloudLoadedUrl === cloudUrl) { cancelCloudLoading(); setViewMode("cloud"); }
+  else if (cloudUrl && reconstructionScan) void loadPointCloud(cloudUrl, reconstructionScan, reconstructionToken, 'da2');
 });
 
-async function loadPointCloud(url, scan, token) {
+function cancelCloudLoading() {
+  if (!cloudController) return;
+  cloudLoadSequence += 1;
+  cloudController.abort();
+  cloudController = null;
+  pendingCloudModel = pendingCloudUrl = null;
+  viewCloud.disabled = !cloudUrl;
+  viewDA3.disabled = !da3Url;
+  cloudViewStatus.textContent = cloudSummary;
+}
+
+async function loadPointCloud(url, scan, token, model = 'da2') {
   cloudController?.abort();
   const controller = new AbortController();
   cloudController = controller;
-  cloudUrl = url;
-  viewCloud.disabled = true;
-  cloudViewStatus.textContent = "正在加载点云…";
+  pendingCloudModel = model;
+  pendingCloudUrl = url;
+  const sequence = ++cloudLoadSequence;
+  if (model === 'da2') cloudUrl = url;
+  viewCloud.disabled = !cloudUrl;
+  viewDA3.disabled = !da3Url;
+  const button = model === 'da3' ? viewDA3 : viewCloud;
+  button.disabled = true;
+  cloudViewStatus.textContent = `正在加载 ${model.toUpperCase()} 点云…`;
   try {
     const response = await fetch(url, {signal: controller.signal, cache: "no-store"});
     if (!response.ok) throw new Error("无法下载点云");
     const buffer = await readPointCloud(response);
-    if (token !== reconstructionToken || controller.signal.aborted || selectedId !== scan.id) return;
+    if (token !== reconstructionToken || sequence !== cloudLoadSequence || controller.signal.aborted || selectedId !== scan.id) return;
     const data = parsePointCloud(buffer);
-    if (token !== reconstructionToken || controller.signal.aborted || selectedId !== scan.id) return;
+    if (token !== reconstructionToken || sequence !== cloudLoadSequence || controller.signal.aborted || selectedId !== scan.id) return;
     scene.setPointCloud(data);
     cloudLoaded = true;
-    viewCloud.textContent = "实验点云";
-    viewCloud.disabled = false;
-    cloudViewStatus.textContent = data.displayed === data.count
+    cloudLoadedModel = model;
+    cloudLoadedUrl = url;
+    button.textContent = `${model.toUpperCase()} 点云`;
+    button.disabled = false;
+    cloudLegend.textContent = model === 'da3' ? 'DA3 实验点云：尺度依赖手机位姿，尚未验证实际尺寸或完成精确配准。' : 'DA2 实验点云：多帧直接叠加，尚未完成精确配准或降噪。';
+    cloudSummary = data.displayed === data.count
       ? `显示 ${data.count.toLocaleString()} 个点`
       : `显示 ${data.displayed.toLocaleString()} / ${data.count.toLocaleString()} 个点（均匀抽样）`;
-    if (!userChosePath) setViewMode("cloud");
+    cloudViewStatus.textContent = cloudSummary;
+    if (!userChosePath && (!selectedCloudIntent || selectedCloudIntent === model)) setViewMode("cloud");
   } catch (error) {
-    if (token !== reconstructionToken || controller.signal.aborted || selectedId !== scan.id) return;
+    if (token !== reconstructionToken || sequence !== cloudLoadSequence || controller.signal.aborted || selectedId !== scan.id) return;
     cloudViewStatus.textContent = `点云加载失败：${error.message || "请重试"}`;
-    viewCloud.textContent = "重试载入点云";
-    viewCloud.disabled = false;
+    button.textContent = model === 'da3' ? '重试载入 DA3' : '重试载入点云';
+    button.disabled = false;
   } finally {
-    if (cloudController === controller) cloudController = null;
+    if (cloudController === controller) { cloudController = null; pendingCloudModel = pendingCloudUrl = null; }
   }
 }
 
@@ -123,11 +171,20 @@ function resetReconstruction() {
   reconstructionScan = null;
   cloudController?.abort();
   cloudController = null;
+  pendingCloudModel = pendingCloudUrl = null;
+  cloudLoadSequence += 1;
   cloudLoaded = false;
+  cloudLoadedModel = null;
+  cloudLoadedUrl = null;
+  cloudSummary = '';
   cloudUrl = null;
+  da3Url = null;
+  selectedCloudIntent = null;
   userChosePath = false;
   viewCloud.disabled = true;
-  viewCloud.textContent = "实验点云";
+  viewCloud.textContent = "DA2 点云";
+  viewDA3.textContent = "DA3 点云";
+  viewDA3.disabled = true;
   cloudViewStatus.textContent = "";
   scene.clearPointCloud();
   setViewMode("path");
@@ -142,7 +199,7 @@ function safePointCloudUrl(value, id) {
   try {
     const url = new URL(value, window.location.origin);
     const expected = `${reconstructionUrl(id)}/point-cloud`;
-    if (url.origin !== window.location.origin || url.pathname !== expected) return null;
+    if (url.origin !== window.location.origin || url.pathname !== expected || url.search || url.hash) return null;
     return url.href;
   } catch (_) {
     return null;
@@ -161,11 +218,13 @@ function displayReconstruction(data, scan) {
   } else if (data.status === "completed") {
     const url = safePointCloudUrl(data.pointCloudUrl, scan.id);
     if (url) {
-      reconstructionStatus.textContent = "实验点云已生成；它尚未完成多帧精确对齐。";
+      reconstructionStatus.textContent = "DA2 实验点云已生成；它尚未完成多帧精确对齐。";
       reconstructionDownload.href = url;
       reconstructionDownload.download = `scan-${scan.id}.ply`;
       reconstructionDownload.hidden = false;
-      if (!cloudLoaded && !cloudController) void loadPointCloud(url, scan, reconstructionToken);
+      cloudUrl = url;
+      viewCloud.disabled = false;
+      if (!cloudLoaded && !cloudController && !selectedCloudIntent) void loadPointCloud(url, scan, reconstructionToken);
     } else {
       reconstructionStatus.textContent = "点云已生成，但下载地址不可用。";
     }
@@ -188,8 +247,9 @@ function displayReconstruction(data, scan) {
   }
 }
 
-function beginReconstructionUpdates(scan) {
-  resetReconstruction();
+function beginReconstructionUpdates(scan, preserveViewer = false) {
+  if (preserveViewer) { clearTimeout(reconstructionTimer); reconstructionTimer = null; reconstructionStart.disabled = false; }
+  else resetReconstruction();
   reconstructionScan = scan;
   reconstructionStatus.textContent = "正在查询点云处理状态…";
   const token = reconstructionToken;
@@ -227,7 +287,7 @@ reconstructionStart.addEventListener("click", async () => {
     const response = await fetch(reconstructionUrl(scan.id), { method: "POST" });
     if (token !== reconstructionToken) return;
     if (!response.ok && response.status !== 409) throw new Error("request failed");
-    beginReconstructionUpdates(scan);
+    beginReconstructionUpdates(scan, true);
   } catch (_) {
     if (token !== reconstructionToken) return;
     reconstructionStatus.textContent = "无法提交点云任务，请稍后重试。";
@@ -268,6 +328,7 @@ async function selectScan(scan) {
   }
   const token = ++captureToken;
   beginReconstructionUpdates(scan);
+  da3Reconstruction.selectScan(scan);
   video.src = scan.videoUrl;
   poseReadout.textContent = "";
   const motion = await fetch(scan.motionUrl).then((response) => response.json());

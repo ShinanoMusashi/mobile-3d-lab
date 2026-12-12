@@ -81,6 +81,8 @@
       cursor: pointer;
     }
     .reconstruction button:disabled { opacity: 0.5; cursor: default; }
+    #da3-frame-indices { width: min(100%, 18em); padding: 5px 8px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+    #da3-history { max-width: 100%; padding: 5px 8px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font: inherit; }
     .trajectory-diagnostic { margin-top: 18px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; }
     .trajectory-diagnostic [hidden] { display: none !important; }
     .trajectory-diagnostic h2 { font-size: 16px; margin: 0 0 6px; }
@@ -167,12 +169,25 @@
       <div id="stats">选择一次扫描。</div>
       <div class="reconstruction">
         <div id="reconstruction-status" class="reconstruction-status" role="status" aria-live="polite">选择扫描后查看点云处理状态。</div>
-        <button id="reconstruction-start" type="button" hidden>生成点云</button>
-        <a id="reconstruction-download" hidden>下载点云 PLY</a>
+        <button id="reconstruction-start" type="button" hidden>生成 DA2 点云</button>
+        <a id="reconstruction-download" hidden>下载 DA2 点云 PLY</a>
+      </div>
+      <div class="reconstruction" aria-label="DA3 实验点云">
+        <div><strong>DA3 点云（实验）</strong>：联合多帧与手机位姿估计深度；尺度和形状仍需验证。</div>
+        <label for="da3-frame-indices">帧号（可选，3–5 个递增整数；留空自动选择）</label>
+        <input id="da3-frame-indices" type="text" placeholder="例如 678, 718, 758, 837" disabled>
+        <small>自动选帧依据相机轨迹，不能保证目标物体完整可见。</small>
+        <div id="da3-status" class="reconstruction-status" role="status" aria-live="polite">选择扫描后查看 DA3 状态。</div>
+        <button id="da3-start" type="button" hidden>生成 DA3 点云</button>
+        <label id="da3-history-label" for="da3-history" hidden>DA3 历史版本</label>
+        <select id="da3-history" aria-label="DA3 历史版本" hidden></select>
+        <small id="da3-history-status" role="status" aria-live="polite"></small>
+        <a id="da3-download" hidden>下载 DA3 点云 PLY</a>
       </div>
       <div class="view-mode" role="group" aria-label="三维视图">
         <button id="view-path" type="button" aria-pressed="true">拍摄轨迹</button>
-        <button id="view-cloud" type="button" aria-pressed="false" disabled>实验点云</button>
+        <button id="view-cloud" type="button" aria-pressed="false" disabled>DA2 点云</button>
+        <button id="view-da3" type="button" aria-pressed="false" disabled>DA3 点云</button>
         <span id="cloud-view-status" role="status" aria-live="polite"></span>
       </div>
       <div id="viewer">
@@ -218,6 +233,6 @@
       }
     }
   </script>
-  <script type="module" src="/static/preview.js?v=trajectory-20261211"></script>
+  <script type="module" src="/static/preview.js?v=da3-history-20261212"></script>
 </body>
 </html>

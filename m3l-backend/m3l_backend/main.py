@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from m3l_backend.schemas import FrameMetadata, MotionClip, ReconstructionStatus, ScanSummary
 from m3l_backend.reconstruction import ReconstructionManager, ReconstructionRunner
+from m3l_backend.da3_reconstruction import DA3Manager, DA3Request, DA3Status
 from m3l_backend.store import ScanStore
 from m3l_backend.trajectory_jobs import (ARTIFACTS, TrajectoryManager, TrajectoryRequest, default_runner, get_frame_png)
 
@@ -27,11 +28,12 @@ def default_data_dir() -> Path:
     return Path(__file__).resolve().parent.parent / "data" / "scans"
 
 
-def create_app(data_dir: Path | None = None, reconstruction_runner: ReconstructionRunner | None = None, trajectory_runner=None) -> FastAPI:
+def create_app(data_dir: Path | None = None, reconstruction_runner: ReconstructionRunner | None = None, trajectory_runner=None, da3_runner=None) -> FastAPI:
     """组装存储、单线程重建队列和全部扫描接口。"""
     store = ScanStore(data_dir or default_data_dir())
     reconstruction = ReconstructionManager(store, runner=reconstruction_runner)
     trajectory = TrajectoryManager(store, reconstruction.executor, runner=trajectory_runner or default_runner)
+    da3 = DA3Manager(store, reconstruction.executor, runner=da3_runner)
     preview_slots = threading.BoundedSemaphore(2)
 
     @asynccontextmanager
@@ -39,6 +41,7 @@ def create_app(data_dir: Path | None = None, reconstruction_runner: Reconstructi
         # 启动时把上次中断的任务标成失败；关闭时等当前子进程结束。
         reconstruction.recover_interrupted()
         trajectory.recover_interrupted()
+        da3.recover_interrupted()
         try:
             yield
         finally:
@@ -53,6 +56,7 @@ def create_app(data_dir: Path | None = None, reconstruction_runner: Reconstructi
     app.state.store = store
     app.state.reconstruction = reconstruction
     app.state.trajectory = trajectory
+    app.state.da3 = da3
 
     @app.get("/", response_class=HTMLResponse)
     def preview() -> str:
@@ -150,6 +154,36 @@ def create_app(data_dir: Path | None = None, reconstruction_runner: Reconstructi
         if not path.is_file():
             raise HTTPException(status_code=404, detail="point cloud not found")
         return FileResponse(path, media_type="application/octet-stream", filename="point-cloud.ply")
+
+    @app.get("/api/scans/{scan_id}/da3-reconstruction", response_model=DA3Status)
+    def get_da3_reconstruction(scan_id: str) -> DA3Status:
+        if store.get(scan_id) is None:
+            raise HTTPException(status_code=404, detail="scan not found")
+        return da3.status(scan_id)
+
+    @app.post("/api/scans/{scan_id}/da3-reconstruction", response_model=DA3Status, status_code=202)
+    def start_da3_reconstruction(scan_id: str, body: DA3Request) -> DA3Status:
+        if store.get(scan_id) is None:
+            raise HTTPException(status_code=404, detail="scan not found")
+        try:
+            return da3.submit(scan_id, body)
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+
+    @app.get("/api/scans/{scan_id}/da3-reconstruction/history")
+    def get_da3_history(scan_id: str) -> dict:
+        if store.get(scan_id) is None:
+            raise HTTPException(status_code=404, detail="scan not found")
+        return {"jobs": da3.history(scan_id)}
+
+    @app.get("/api/scans/{scan_id}/da3-reconstruction/{job_id}/point-cloud")
+    def get_da3_point_cloud(scan_id: str, job_id: str) -> FileResponse:
+        if store.get(scan_id) is None:
+            raise HTTPException(status_code=404, detail="point cloud not found")
+        path = da3.point_cloud(scan_id, job_id)
+        if path is None:
+            raise HTTPException(status_code=404, detail="point cloud not found")
+        return FileResponse(path, media_type="application/octet-stream", filename="da3-point-cloud.ply", headers={"Cache-Control": "no-store"})
 
     @app.get("/api/scans/{scan_id}/trajectory-diagnostic/frame")
     def trajectory_frame(scan_id: str, index: int = Query(ge=0)) -> Response:
