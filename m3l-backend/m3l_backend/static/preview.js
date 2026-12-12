@@ -2,9 +2,9 @@ import { captureFrames } from "./frames.js";
 import { frameTimes, markStableFrames, samplesWithPosition } from "./pose.js";
 import { PathScene } from "./scene.js";
 import { parsePointCloud, readPointCloud } from "./ply.js";
-import { createDA3Object } from "./da3-object.js?v=da3-object-20261212";
+import { createDA3Object } from "./da3-object.js?v=da3-object-history-20261212";
 import { createTrajectoryDiagnostic } from "./trajectory-diagnostic.js";
-import { createDA3Reconstruction } from "./da3-reconstruction.js?v=da3-object-20261212";
+import { createDA3Reconstruction } from "./da3-reconstruction.js?v=da3-object-history-20261212";
 
 const list = document.querySelector("#list");
 const video = document.querySelector("#video");

@@ -14,13 +14,17 @@ export function createDA3Object({onView}) {
   const download = document.querySelector('#object-download');
   const viewSupported = document.querySelector('#object-view-supported');
   const downloadSupported = document.querySelector('#object-download-supported');
+  const historySelect = document.querySelector('#object-history');
+  const historyControls = document.querySelector('#object-history-controls');
+  const historyStatus = document.querySelector('#object-history-status');
   const ctx = canvas.getContext('2d');
   let scan = null, job = null, regions = new Map(), image = null, loadedIndex = null;
   let drawing = null, token = 0, busy = false, previewId = null, resultUrl = null, supportedUrl = null;
+  let history = [], historySequence = 0, selectedObjectId = null;
   const endpoint = () => `/api/scans/${encodeURIComponent(scan.id)}/da3-reconstruction/${encodeURIComponent(job.jobId)}`;
   function update() {
     const eligible = !!scan && !!job?.frameIndices?.length;
-    frame.disabled = !eligible || busy; load.disabled = !eligible || busy;
+    frame.disabled = !eligible || busy; load.disabled = !eligible || busy; historySelect.disabled = busy;
     preview.disabled = !eligible || busy || regions.size !== job.frameIndices.length;
     confirm.disabled = busy || !previewId;
     generate.disabled = busy || !previewId || !confirm.checked;
@@ -29,12 +33,18 @@ export function createDA3Object({onView}) {
     selection.textContent = eligible ? `已框选 ${regions.size} / ${job.frameIndices.length} 帧。${loadedIndex === null ? '' : ` 当前帧 ${loadedIndex}${regions.has(loadedIndex) ? ' 已框选' : ' 尚未框选'}。`}` : '';
   }
   function invalidate() {
-    previewId = resultUrl = supportedUrl = null; confirm.checked = false;
-    previews.replaceChildren(); summary.replaceChildren(); download.removeAttribute('href'); downloadSupported.removeAttribute('href'); update();
+    // Release abandoned previews; the server refuses deletion after generation.
+    if (previewId && scan && job) {
+      const url = `${endpoint()}/object-preview/${encodeURIComponent(previewId)}`;
+      void fetch(url,{method:'DELETE'}).catch(() => {});
+    }
+    previewId = null; confirm.checked = false; previews.replaceChildren(); update();
   }
   function reset() {
     token++; image = null; loadedIndex = null; drawing = null; busy = false; regions = new Map();
-    canvas.hidden = true; frame.replaceChildren(); invalidate();
+    invalidate(); historySequence++; history = []; selectedObjectId = null; resultUrl = supportedUrl = null;
+    canvas.hidden = true; frame.replaceChildren(); historySelect.replaceChildren(); historyControls.hidden = true; historyStatus.textContent = '';
+    summary.replaceChildren(); download.removeAttribute('href'); downloadSupported.removeAttribute('href'); update();
   }
   function selectScan(next) {
     reset(); scan = next; job = null;
@@ -48,7 +58,7 @@ export function createDA3Object({onView}) {
     for (const index of job.frameIndices) {
       const option = document.createElement('option'); option.value = String(index); option.textContent = `帧 ${index}`; frame.append(option);
     }
-    status.textContent = '先加载每一帧，用鼠标或触摸框选目标。'; update();
+    status.textContent = '先加载每一帧，用鼠标或触摸框选目标。'; update(); void refreshHistory();
   }
   function paint(box = regions.get(loadedIndex)) {
     if (!image) return;
@@ -105,13 +115,62 @@ export function createDA3Object({onView}) {
     if (!response.ok) { let detail = ''; try { const data = await response.json(); if (typeof data.detail === 'string') detail = data.detail; } catch (_) {} throw new Error(detail || `HTTP ${response.status}`); }
     return response.json();
   }
+  function parseResult(data) {
+    if (!data || typeof data.objectId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.objectId)) return null;
+    const base = `${endpoint()}/object-reconstruction/${encodeURIComponent(data.objectId)}`;
+    function safeUrl(value, suffix) {
+      if (typeof value !== 'string') return null;
+      try { const parsed = new URL(value,window.location.origin);
+        return parsed.origin === window.location.origin && !parsed.search && !parsed.hash && parsed.pathname === `${base}/${suffix}` ? parsed.href : null;
+      } catch (_) { return null; }
+    }
+    const url = safeUrl(data.pointCloudUrl,'point-cloud'); if (!url) return null;
+    return {objectId:data.objectId, url, supported:safeUrl(data.supportedPointCloudUrl,'supported-point-cloud'), report:data.report};
+  }
+  function applyResult(entry) {
+    selectedObjectId = entry.objectId; historySelect.value = entry.objectId;
+    resultUrl = entry.url; supportedUrl = entry.supported;
+    download.href = resultUrl; download.download = `object-${entry.objectId}.ply`;
+    if (supportedUrl) { downloadSupported.href = supportedUrl; downloadSupported.download = `object-${entry.objectId}-supported.ply`; }
+    else downloadSupported.removeAttribute('href');
+    summary.replaceChildren();
+    const note = document.createElement('p'); note.textContent = '全部候选包含遮挡或无法判断的点；多视角支持的点较少，并不代表几何一定准确。'; summary.append(note);
+    if (entry.report && typeof entry.report === 'object') { const detail = document.createElement('details'); const title = document.createElement('summary'); title.textContent = '查看一致性统计'; const pre = document.createElement('pre'); pre.style.whiteSpace = 'pre-wrap'; pre.textContent = JSON.stringify(entry.report,null,2); detail.append(title,pre); summary.append(detail); }
+    update();
+  }
+  function renderHistory(preferred) {
+    historySelect.replaceChildren();
+    for (const entry of history) { const option = document.createElement('option'); option.value = entry.objectId; option.textContent = `目标点云 ${entry.objectId.slice(0,8)}`; historySelect.append(option); }
+    historyControls.hidden = history.length === 0;
+    const target = history.find(entry => entry.objectId === selectedObjectId) || history.find(entry => entry.objectId === preferred) || history[0];
+    if (target) applyResult(target);
+  }
+  async function refreshHistory(preferred = null) {
+    if (!scan || !job) return;
+    const thisToken = token, sequence = ++historySequence;
+    historyStatus.textContent = '正在读取目标点云历史…';
+    try {
+      const response = await fetch(`${endpoint()}/object-reconstruction/history`,{cache:'no-store'});
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      if (thisToken !== token || sequence !== historySequence) return;
+      if (!Array.isArray(data.objects)) throw new Error('返回格式无效');
+      const seen = new Set(); history = data.objects.map(parseResult).filter(entry => {
+        if (!entry || seen.has(entry.objectId)) return false; seen.add(entry.objectId); return true;
+      });
+      renderHistory(preferred); historyStatus.textContent = history.length ? `共 ${history.length} 个目标点云版本。` : '尚无目标点云历史。';
+    } catch (error) {
+      if (thisToken === token && sequence === historySequence) historyStatus.textContent = `历史版本读取失败：${error.message || '网络错误'}`;
+    }
+  }
+  historySelect.addEventListener('change', () => { const entry = history.find(item => item.objectId === historySelect.value); if (entry) applyResult(entry); });
   preview.addEventListener('click', async () => {
     if (!job || busy || regions.size !== job.frameIndices.length) return;
     const thisToken = token; invalidate(); busy = true; status.textContent = '正在生成逐帧候选掩码…'; update();
     try {
       const data = await post('object-preview',{regions:job.frameIndices.map(frameIndex => ({frameIndex,rect:regions.get(frameIndex)}))});
       if (token !== thisToken) return;
-      if (typeof data.previewId !== 'string' || !Array.isArray(data.frames) || data.frames.length !== job.frameIndices.length) throw new Error('预览结果格式无效');
+      if (typeof data.previewId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.previewId) || !Array.isArray(data.frames) || data.frames.length !== job.frameIndices.length) throw new Error('预览结果格式无效');
       const seen = new Set();
       for (const item of data.frames) {
         if (!job.frameIndices.includes(item.frameIndex) || seen.has(item.frameIndex) || typeof item.overlayDataUrl !== 'string' || !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(item.overlayDataUrl) || item.overlayDataUrl.length > 12000000) throw new Error('预览图格式无效');
@@ -139,21 +198,9 @@ export function createDA3Object({onView}) {
     const thisToken = token; busy = true; status.textContent = '正在计算目标点云和多视角一致性…'; update();
     try {
       const data = await post('object-reconstruction',{previewId}); if (token !== thisToken) return;
-      if (typeof data.objectId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.objectId)) throw new Error('结果格式无效');
-      const base = `${endpoint()}/object-reconstruction/${encodeURIComponent(data.objectId)}`;
-      function safeUrl(value, suffix) {
-        if (typeof value !== 'string') return null;
-        const parsed = new URL(value,window.location.origin);
-        return parsed.origin === window.location.origin && !parsed.search && !parsed.hash && parsed.pathname === `${base}/${suffix}` ? parsed.href : null;
-      }
-      resultUrl = safeUrl(data.pointCloudUrl,'point-cloud');
-      if (!resultUrl) throw new Error('结果地址无效');
-      supportedUrl = safeUrl(data.supportedPointCloudUrl,'supported-point-cloud');
-      download.href = resultUrl; download.download = `object-${data.objectId}.ply`;
-      if (supportedUrl) { downloadSupported.href = supportedUrl; downloadSupported.download = `object-${data.objectId}-supported.ply`; }
-      summary.replaceChildren();
-      const note = document.createElement('p'); note.textContent = '全部候选包含遮挡或无法判断的点；多视角支持的点较少，并不代表几何一定准确。'; summary.append(note);
-      if (data.report && typeof data.report === 'object') { const detail = document.createElement('details'); const title = document.createElement('summary'); title.textContent = '查看一致性统计'; const pre = document.createElement('pre'); pre.style.whiteSpace = 'pre-wrap'; pre.textContent = JSON.stringify(data.report,null,2); detail.append(title,pre); summary.append(detail); }
+      const entry = parseResult(data); if (!entry) throw new Error('结果格式或地址无效');
+      history = [entry, ...history.filter(item => item.objectId !== entry.objectId)];
+      renderHistory(entry.objectId); applyResult(entry); void refreshHistory(entry.objectId);
       status.textContent = '目标点云已生成。分割和多视角一致性结果均需人工检查，不能证明几何或实际尺度准确。';
     } catch (error) { if (token === thisToken) status.textContent = `目标点云生成失败：${error.message || '请重试'}`; }
     finally { if (token === thisToken) { busy = false; update(); } }

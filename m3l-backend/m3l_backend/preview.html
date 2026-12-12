@@ -215,6 +215,10 @@
         <canvas id="object-canvas" hidden aria-label="拖动框选当前帧中的目标"></canvas>
         <p id="object-selection"></p>
         <div id="object-previews"></div>
+        <div class="fields" id="object-history-controls" hidden>
+          <label>目标点云历史版本 <select id="object-history"></select></label>
+        </div>
+        <small id="object-history-status" role="status" aria-live="polite"></small>
         <div class="fields">
           <label><span><input id="object-confirm" type="checkbox" disabled> 我已逐帧检查候选掩码</span></label>
           <button id="object-generate" type="button" disabled>生成目标点云</button>
@@ -257,6 +261,6 @@
       }
     }
   </script>
-  <script type="module" src="/static/preview.js?v=da3-object-20261212"></script>
+  <script type="module" src="/static/preview.js?v=da3-object-history-20261212"></script>
 </body>
 </html>
