@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from m3l_backend.schemas import FrameMetadata, MotionClip, ReconstructionStatus, ScanSummary
 from m3l_backend.reconstruction import ReconstructionManager, ReconstructionRunner
 from m3l_backend.da3_reconstruction import DA3Manager, DA3Request, DA3Status
+from m3l_backend.object_reconstruction import ObjectManager, ObjectRequest, PreviewRequest
 from m3l_backend.store import ScanStore
 from m3l_backend.trajectory_jobs import (ARTIFACTS, TrajectoryManager, TrajectoryRequest, default_runner, get_frame_png)
 
@@ -34,6 +35,7 @@ def create_app(data_dir: Path | None = None, reconstruction_runner: Reconstructi
     reconstruction = ReconstructionManager(store, runner=reconstruction_runner)
     trajectory = TrajectoryManager(store, reconstruction.executor, runner=trajectory_runner or default_runner)
     da3 = DA3Manager(store, reconstruction.executor, runner=da3_runner)
+    objects = ObjectManager(store, da3)
     preview_slots = threading.BoundedSemaphore(2)
 
     @asynccontextmanager
@@ -184,6 +186,50 @@ def create_app(data_dir: Path | None = None, reconstruction_runner: Reconstructi
         if path is None:
             raise HTTPException(status_code=404, detail="point cloud not found")
         return FileResponse(path, media_type="application/octet-stream", filename="da3-point-cloud.ply", headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/scans/{scan_id}/da3-reconstruction/{job_id}/object-preview")
+    def preview_object(scan_id: str, job_id: str, body: PreviewRequest) -> dict:
+        try:
+            return objects.preview(scan_id, job_id, body)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except (OSError, RuntimeError) as error:
+            logger.exception("Object preview failed")
+            raise HTTPException(status_code=500, detail="目标预览失败，请检查扫描数据后重试") from error
+
+    @app.post("/api/scans/{scan_id}/da3-reconstruction/{job_id}/object-reconstruction")
+    def reconstruct_object(scan_id: str, job_id: str, body: ObjectRequest) -> dict:
+        try:
+            return objects.generate(scan_id, job_id, body)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except (OSError, RuntimeError) as error:
+            logger.exception("Object reconstruction failed")
+            raise HTTPException(status_code=500, detail="目标点云生成失败，请检查扫描数据后重试") from error
+
+    @app.get("/api/scans/{scan_id}/da3-reconstruction/{job_id}/object-reconstruction/history")
+    def object_history(scan_id: str, job_id: str) -> dict:
+        try:
+            return {"objects": objects.history(scan_id, job_id)}
+        except ValueError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @app.delete("/api/scans/{scan_id}/da3-reconstruction/{job_id}/object-preview/{preview_id}")
+    def discard_object_preview(scan_id: str, job_id: str, preview_id: str) -> dict:
+        try:
+            objects.discard_preview(scan_id, job_id, preview_id)
+            return {"discarded": True}
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+
+    @app.get("/api/scans/{scan_id}/da3-reconstruction/{job_id}/object-reconstruction/{object_id}/{name}")
+    def object_point_cloud(scan_id: str, job_id: str, object_id: str, name: str) -> FileResponse:
+        if name not in ("point-cloud", "supported-point-cloud"):
+            raise HTTPException(status_code=404, detail="point cloud not found")
+        path = objects.artifact(scan_id, job_id, object_id, supported=name == "supported-point-cloud")
+        if path is None:
+            raise HTTPException(status_code=404, detail="point cloud not found")
+        return FileResponse(path, media_type="application/octet-stream", filename="object-point-cloud.ply", headers={"Cache-Control": "no-store"})
 
     @app.get("/api/scans/{scan_id}/trajectory-diagnostic/frame")
     def trajectory_frame(scan_id: str, index: int = Query(ge=0)) -> Response:
