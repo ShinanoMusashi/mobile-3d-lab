@@ -2,8 +2,9 @@ import { captureFrames } from "./frames.js";
 import { frameTimes, markStableFrames, samplesWithPosition } from "./pose.js";
 import { PathScene } from "./scene.js";
 import { parsePointCloud, readPointCloud } from "./ply.js";
+import { createDA3Object } from "./da3-object.js?v=da3-object-20261212";
 import { createTrajectoryDiagnostic } from "./trajectory-diagnostic.js";
-import { createDA3Reconstruction } from "./da3-reconstruction.js?v=da3-history-20261212";
+import { createDA3Reconstruction } from "./da3-reconstruction.js?v=da3-object-20261212";
 
 const list = document.querySelector("#list");
 const video = document.querySelector("#video");
@@ -46,7 +47,16 @@ let pendingCloudModel = null;
 let pendingCloudUrl = null;
 let userChosePath = false;
 
+const objectReconstruction = createDA3Object({
+  onView(url, scan) {
+    userChosePath = false;
+    selectedCloudIntent = 'object';
+    void loadPointCloud(url, scan, reconstructionToken, 'object');
+  },
+});
+
 const da3Reconstruction = createDA3Reconstruction({
+  onSelection(entry) { objectReconstruction.selectJob(entry); },
   onAvailable(url) {
     da3Url = url;
     if (pendingCloudModel === 'da3' && pendingCloudUrl !== url) cancelCloudLoading();
@@ -128,8 +138,8 @@ async function loadPointCloud(url, scan, token, model = 'da2') {
   if (model === 'da2') cloudUrl = url;
   viewCloud.disabled = !cloudUrl;
   viewDA3.disabled = !da3Url;
-  const button = model === 'da3' ? viewDA3 : viewCloud;
-  button.disabled = true;
+  const button = model === 'da3' ? viewDA3 : model === 'da2' ? viewCloud : null;
+  if (button) button.disabled = true;
   cloudViewStatus.textContent = `正在加载 ${model.toUpperCase()} 点云…`;
   try {
     const response = await fetch(url, {signal: controller.signal, cache: "no-store"});
@@ -142,9 +152,8 @@ async function loadPointCloud(url, scan, token, model = 'da2') {
     cloudLoaded = true;
     cloudLoadedModel = model;
     cloudLoadedUrl = url;
-    button.textContent = `${model.toUpperCase()} 点云`;
-    button.disabled = false;
-    cloudLegend.textContent = model === 'da3' ? 'DA3 实验点云：尺度依赖手机位姿，尚未验证实际尺寸或完成精确配准。' : 'DA2 实验点云：多帧直接叠加，尚未完成精确配准或降噪。';
+    if (button) { button.textContent = `${model.toUpperCase()} 点云`; button.disabled = false; }
+    cloudLegend.textContent = model === 'object' ? '目标候选点云：分割和多视角一致性均待验证，尺度不保证准确。' : model === 'da3' ? 'DA3 实验点云：尺度依赖手机位姿，尚未验证实际尺寸或完成精确配准。' : 'DA2 实验点云：多帧直接叠加，尚未完成精确配准或降噪。';
     cloudSummary = data.displayed === data.count
       ? `显示 ${data.count.toLocaleString()} 个点`
       : `显示 ${data.displayed.toLocaleString()} / ${data.count.toLocaleString()} 个点（均匀抽样）`;
@@ -153,8 +162,7 @@ async function loadPointCloud(url, scan, token, model = 'da2') {
   } catch (error) {
     if (token !== reconstructionToken || sequence !== cloudLoadSequence || controller.signal.aborted || selectedId !== scan.id) return;
     cloudViewStatus.textContent = `点云加载失败：${error.message || "请重试"}`;
-    button.textContent = model === 'da3' ? '重试载入 DA3' : '重试载入点云';
-    button.disabled = false;
+    if (button) { button.textContent = model === 'da3' ? '重试载入 DA3' : '重试载入点云'; button.disabled = false; }
   } finally {
     if (cloudController === controller) { cloudController = null; pendingCloudModel = pendingCloudUrl = null; }
   }
@@ -322,6 +330,7 @@ function calibratedFrames(metadata, count = 12) {
 async function selectScan(scan) {
   selectedId = scan.id;
   trajectoryDiagnostic.selectScan(scan);
+  objectReconstruction.selectScan(scan);
   scene.clearScan();
   for (const button of list.querySelectorAll(".scan")) {
     button.classList.toggle("selected", button.dataset.id === scan.id);

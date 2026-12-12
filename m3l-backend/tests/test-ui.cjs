@@ -20,6 +20,7 @@ const context=vm.createContext({
  fetch(...args){return fetchImpl(...args)}, performance:{now:()=>0}, ResizeObserver:class {observe(){}},
  PathScene:class { resize(){} setMode(mode){calls.push('mode:'+mode)} clearPointCloud(){calls.push('clear')} setPointCloud(data){calls.push('cloud:'+data.count)} },
  createTrajectoryDiagnostic(){return {selectScan(){},setFrameMetadata(){},metadataError(){}}},
+ createDA3Object(){return {selectScan(){},selectJob(){}}},
  createDA3Reconstruction(hooks){da3Hooks=hooks;return {selectScan(){}}},
  captureFrames(){}, frameTimes(){return []}, markStableFrames(){}, samplesWithPosition(){return []},
  parsePointCloud(buffer){if (buffer==='bad') throw Error('损坏');return buffer==='da3'?{count:42,displayed:42}:{count:864000,displayed:432000}},

@@ -89,6 +89,8 @@
     .trajectory-diagnostic p { color: var(--muted); margin: 6px 0 10px; }
     .trajectory-diagnostic .fields { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin-bottom: 10px; }
     .trajectory-diagnostic label { display: grid; gap: 3px; color: var(--muted); font-size: 13px; }
+    .trajectory-diagnostic select { padding: 5px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+    .trajectory-diagnostic input[type="checkbox"] { width: auto; }
     .trajectory-diagnostic input { width: 7em; padding: 5px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font: inherit; }
     .trajectory-diagnostic button, .trajectory-diagnostic a { color: var(--accent); background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font: inherit; text-decoration: none; cursor: pointer; }
     .trajectory-diagnostic button:disabled { opacity: .5; cursor: default; }
@@ -201,6 +203,28 @@
           <span id="pose"></span>
         </div>
       </div>
+      <div class="trajectory-diagnostic" id="da3-object">
+        <h2>DA3 目标点云（实验）</h2>
+        <p>选择上方 DA3 历史版本，在每一帧中框出同一个静止目标。画面为原始相机方向，可能与播放器不同。生成后请检查每张候选掩码，遮挡、反光和背景可能导致分割错误。</p>
+        <div id="object-status" role="status" aria-live="polite">请选择已完成的 DA3 版本。</div>
+        <div class="fields">
+          <label>选择帧 <select id="object-frame" disabled></select></label>
+          <button id="object-load" type="button" disabled>加载帧</button>
+          <button id="object-preview" type="button" disabled>生成候选掩码</button>
+        </div>
+        <canvas id="object-canvas" hidden aria-label="拖动框选当前帧中的目标"></canvas>
+        <p id="object-selection"></p>
+        <div id="object-previews"></div>
+        <div class="fields">
+          <label><span><input id="object-confirm" type="checkbox" disabled> 我已逐帧检查候选掩码</span></label>
+          <button id="object-generate" type="button" disabled>生成目标点云</button>
+          <button id="object-view" type="button" hidden>查看全部候选点云</button>
+          <button id="object-view-supported" type="button" hidden>查看多视角支持的点</button>
+          <a id="object-download-supported" hidden>下载多视角支持的点 PLY</a>
+          <a id="object-download" hidden>下载目标点云 PLY</a>
+        </div>
+        <div id="object-summary"></div>
+      </div>
       <div class="trajectory-diagnostic" id="trajectory-diagnostic">
         <h2>特征轨迹诊断（实验）</h2>
         <p>在起始画面中框选要跟踪的静止区域，例如瓶盖或标签。追踪和几何筛选可辅助检查匹配，并不能证明对应点正确或深度准确；反光、遮挡和重复纹理可能产生误匹配。此功能不修改点云。</p>
@@ -233,6 +257,6 @@
       }
     }
   </script>
-  <script type="module" src="/static/preview.js?v=da3-history-20261212"></script>
+  <script type="module" src="/static/preview.js?v=da3-object-20261212"></script>
 </body>
 </html>

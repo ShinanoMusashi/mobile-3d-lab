@@ -1,5 +1,5 @@
 /** An independent, explicitly selected experimental DA3 reconstruction. */
-export function createDA3Reconstruction({onAvailable, onView}) {
+export function createDA3Reconstruction({onAvailable, onView, onSelection = () => {}}) {
   const status = document.querySelector('#da3-status');
   const frames = document.querySelector('#da3-frame-indices');
   const submit = document.querySelector('#da3-start');
@@ -54,7 +54,7 @@ export function createDA3Reconstruction({onAvailable, onView}) {
     if (url) {
       download.href = url; download.download = `scan-${scan.id}-da3-${entry.jobId.slice(0,8)}.ply`; download.hidden = false;
     } else { download.hidden = true; download.removeAttribute('href'); }
-    onAvailable(url); setControls();
+    onAvailable(url); onSelection(entry); setControls();
   }
   function renderHistory(preferred) {
     const previous = selectedJobId;
