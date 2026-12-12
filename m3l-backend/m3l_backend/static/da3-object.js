@@ -119,6 +119,15 @@ export function createDA3Object({onView}) {
         const title = document.createElement('p'); title.textContent = `帧 ${item.frameIndex} 的候选掩码`;
         const img = document.createElement('img'); img.alt = `帧 ${item.frameIndex} 候选掩码叠加图`; img.src = item.overlayDataUrl;
         previews.append(title,img);
+        const diagnostics = item.diagnostics;
+        if (diagnostics && typeof diagnostics === 'object') {
+          if (Number.isFinite(diagnostics.foregroundFractionOfBox)) {
+            const info = document.createElement('p'); info.textContent = `候选区域占选框 ${(100*diagnostics.foregroundFractionOfBox).toFixed(1)}%。`; previews.append(info);
+          }
+          if (Array.isArray(diagnostics.warnings)) for (const warning of diagnostics.warnings.slice(0,8)) {
+            if (typeof warning === 'string') { const message = document.createElement('p'); message.textContent = warning; previews.append(message); }
+          }
+        }
       }
       previewId = data.previewId; status.textContent = '请逐帧检查覆盖区域：漏掉的目标和误包含的背景都会影响结果。选区不合适可重新框选并生成预览。';
     } catch (error) { if (token === thisToken) { previews.replaceChildren(); status.textContent = `候选掩码生成失败：${error.message || '请重试'}`; } }
